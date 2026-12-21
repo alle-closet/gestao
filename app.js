@@ -1,0 +1,1579 @@
+/**
+ * Lógica principal do sistema de gestão da Alle Closet.
+ */
+(function () {
+  let state = null;
+  let activeView = 'home';
+  let activeClientTab = 'all';
+  let activeSalesTab = 'all';
+  let currentPhotoData = '';
+
+  const $ = (id) => document.getElementById(id);
+
+  function uid(prefix) {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  function escapeHtml(text) {
+    return String(text || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatMoney(value) {
+    return Number(value || 0).toLocaleString('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+    });
+  }
+
+  function formatPriceOrPending(price) {
+    return Number(price) > 0
+      ? `<span class="product-price">${formatMoney(price)}</span>`
+      : '<span class="price-pending">Preço a definir</span>';
+  }
+
+  function formatDateShort(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function toLocalISODate(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function addMonthsISO(isoDate, months) {
+    const base = isoDate ? new Date(`${isoDate}T12:00:00`) : new Date();
+    const origDay = base.getDate();
+    base.setMonth(base.getMonth() + months);
+    if (base.getDate() !== origDay) {
+      base.setDate(0);
+    }
+    return toLocalISODate(base);
+  }
+
+  function formatISODateBR(isoDate) {
+    if (!isoDate) return '';
+    const parts = String(isoDate).slice(0, 10).split('-');
+    if (parts.length !== 3) return isoDate;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  function getSaleFinancials(sale) {
+    const total = Number(sale.total || 0);
+    const list = Array.isArray(sale.installments) ? sale.installments : [];
+    if (list.length === 0) {
+      return {
+        isInstallment: false,
+        downPayment: 0,
+        received: total,
+        pendingAmount: 0,
+        pendingCount: 0,
+        overdueCount: 0,
+        isSettled: true,
+      };
+    }
+    const today = toLocalISODate();
+    const downPayment = Number(sale.downPayment || 0);
+    const paidSum = list.filter((i) => i.paid).reduce((s, i) => s + Number(i.amount || 0), 0);
+    const open = list.filter((i) => !i.paid);
+    const pendingAmount = open.reduce((s, i) => s + Number(i.amount || 0), 0);
+    const overdueCount = open.filter((i) => i.dueDate && i.dueDate < today).length;
+    return {
+      isInstallment: true,
+      downPayment,
+      received: downPayment + paidSum,
+      pendingAmount,
+      pendingCount: open.length,
+      overdueCount,
+      isSettled: open.length === 0,
+    };
+  }
+
+  function buildInstallmentReminderUrl(sale, inst) {
+    const client =
+      (sale.clientId && state.clients.find((c) => c.id === sale.clientId)) ||
+      (sale.clientName && state.clients.find((c) => c.name === sale.clientName));
+    if (!client?.phone) return '';
+    const firstName = String(client.name || '').trim().split(/\s+/)[0] || 'querida';
+    const totalInst = (sale.installments || []).length;
+    const dueStr = inst.dueDate ? ` com previsão para ${formatISODateBR(inst.dueDate)}` : '';
+    const msg = `Olá ${firstName}! Tudo bem? 💕 Passando com carinho para lembrar da parcela ${inst.number}/${totalInst} (${formatMoney(inst.amount)}) da sua compra na Alle Closet (${sale.productName})${dueStr}. Qualquer dúvida estou à disposição! ✨`;
+    return buildWhatsAppUrl(client.phone, msg);
+  }
+
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  async function persist() {
+    await window.AlleStorage.saveState(state);
+  }
+
+  // ---------- Helpers de Data & WhatsApp ----------
+  function parseBirthDayMonth(birthStr) {
+    if (!birthStr) return null;
+    const parts = birthStr.trim().split('/');
+    if (parts.length < 2) return null;
+    const day = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10);
+    if (!day || !month || day < 1 || day > 31 || month < 1 || month > 12) return null;
+    return { day, month };
+  }
+
+  function isBirthdayToday(birthStr) {
+    const parsed = parseBirthDayMonth(birthStr);
+    if (!parsed) return false;
+    const now = new Date();
+    return parsed.day === now.getDate() && parsed.month === now.getMonth() + 1;
+  }
+
+  function isBirthdayThisMonth(birthStr) {
+    const parsed = parseBirthDayMonth(birthStr);
+    if (!parsed) return false;
+    return parsed.month === new Date().getMonth() + 1;
+  }
+
+  function normalizePhoneBR(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (!digits) return '';
+    return digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
+  }
+
+  function buildWhatsAppUrl(phone, message) {
+    const num = normalizePhoneBR(phone);
+    if (!num) return '#';
+    return `https://wa.me/${num}?text=${encodeURIComponent(message || '')}`;
+  }
+
+  function buildBirthdayMessage(clientName) {
+    const firstName = String(clientName || '').trim().split(/\s+/)[0] || 'querida';
+    const template =
+      state.settings?.birthdayMessage ||
+      'Olá {nome}! 💕 Feliz aniversário! A equipe da Alle Closet te deseja um dia maravilhoso! 🎂✨';
+    return template.replace(/\{nome\}/gi, firstName);
+  }
+
+  function maskDateInput(input) {
+    let v = input.value.replace(/\D/g, '').slice(0, 8);
+    if (v.length >= 5) v = `${v.slice(0, 2)}/${v.slice(2, 4)}/${v.slice(4)}`;
+    else if (v.length >= 3) v = `${v.slice(0, 2)}/${v.slice(2)}`;
+    input.value = v;
+  }
+
+  // ---------- Compressão leve de imagem para fotos de peças ----------
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 480;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.78));
+        };
+        img.onerror = reject;
+        img.src = reader.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // ---------- Navegação e Modais ----------
+  function switchView(view) {
+    activeView = view;
+    document.querySelectorAll('.view').forEach((el) => {
+      el.classList.toggle('active', el.id === `view-${view}`);
+    });
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.view === view);
+    });
+    renderAll();
+  }
+
+  function openModal(id) {
+    $(id).classList.add('open');
+  }
+
+  function closeModal(id) {
+    $(id).classList.remove('open');
+  }
+
+  // ---------- Estoque helpers ----------
+  function getProductTotalQty(product) {
+    return (product.variants || []).reduce((sum, v) => sum + Number(v.qty || 0), 0);
+  }
+
+  function getStockBadge(total) {
+    if (total <= 0) return '<span class="badge badge-err">Esgotada</span>';
+    if (total <= 2) return `<span class="badge badge-warn">Restam ${total}</span>`;
+    return `<span class="badge badge-ok">${total} em estoque</span>`;
+  }
+
+  // ---------- Render: Início ----------
+  function renderHome() {
+    $('demo-banner').style.display = state.isDemoData ? 'flex' : 'none';
+
+    const totalPieces = state.products.reduce((s, p) => s + getProductTotalQty(p), 0);
+    const lowCount = state.products.filter((p) => getProductTotalQty(p) <= 2).length;
+    const bdaysMonth = state.clients.filter((c) => isBirthdayThisMonth(c.birthDate));
+    const bdaysToday = state.clients.filter((c) => isBirthdayToday(c.birthDate));
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const salesToday = state.sales
+      .filter((s) => s.createdAt.slice(0, 10) === todayStr)
+      .reduce((sum, s) => sum + Number(s.total || 0), 0);
+
+    $('home-kpis').innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Peças em Estoque</div>
+        <div class="kpi-value">${totalPieces}</div>
+        <div class="kpi-sub">${state.products.length} modelos cadastrados</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Estoque Baixo / Zero</div>
+        <div class="kpi-value">${lowCount}</div>
+        <div class="kpi-sub">Modelos com ≤ 2 un.</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Clientes</div>
+        <div class="kpi-value">${state.clients.length}</div>
+        <div class="kpi-sub">${bdaysToday.length} aniversário(s) hoje</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Vendas Hoje</div>
+        <div class="kpi-value">${formatMoney(salesToday)}</div>
+        <div class="kpi-sub">${state.raffleEntries.length} cupons no sorteio</div>
+      </div>
+    `;
+
+    // Aniversariantes no Painel
+    const bdayList = bdaysToday.length > 0 ? bdaysToday : bdaysMonth;
+    if (bdayList.length === 0) {
+      $('home-birthdays').innerHTML =
+        '<div class="empty-state">Nenhuma cliente fazendo aniversário hoje ou neste mês ainda.</div>';
+    } else {
+      const heading =
+        bdaysToday.length > 0
+          ? `<div class="row-meta" style="margin-bottom:8px;color:var(--accent);font-weight:700;">🎉 Fazendo aniversário HOJE:</div>`
+          : `<div class="row-meta" style="margin-bottom:8px;">📅 Aniversariantes deste mês:</div>`;
+
+      $('home-birthdays').innerHTML =
+        heading +
+        '<div class="list-stack">' +
+        bdayList
+          .slice(0, 5)
+          .map((c) => {
+            const msg = buildBirthdayMessage(c.name);
+            const url = buildWhatsAppUrl(c.phone, msg);
+            return `
+              <div class="row-card">
+                <div class="row-main">
+                  <strong>${escapeHtml(c.name)} ${isBirthdayToday(c.birthDate) ? '🎂' : ''}</strong>
+                  <span class="row-meta">Nasc.: ${escapeHtml(c.birthDate)} • ${escapeHtml(c.phone)}</span>
+                </div>
+                <a href="${url}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Parabéns WhatsApp</a>
+              </div>
+            `;
+          })
+          .join('') +
+        '</div>';
+    }
+
+    // Parcelas a receber no Painel
+    const todayIso = toLocalISODate();
+    const openInstallments = [];
+    state.sales.forEach((sale) => {
+      (sale.installments || []).forEach((inst) => {
+        if (!inst.paid) {
+          openInstallments.push({ sale, inst });
+        }
+      });
+    });
+    openInstallments.sort((a, b) => String(a.inst.dueDate || '9999-99-99').localeCompare(String(b.inst.dueDate || '9999-99-99')));
+
+    if (openInstallments.length === 0) {
+      $('home-receivables-card').style.display = 'none';
+      $('home-receivables').innerHTML = '';
+    } else {
+      $('home-receivables-card').style.display = 'block';
+      const totalOpen = openInstallments.reduce((sum, x) => sum + Number(x.inst.amount || 0), 0);
+      $('home-receivables').innerHTML =
+        `<div class="row-meta" style="margin-bottom:8px;">Total em aberto: <strong style="color:var(--accent);">${formatMoney(totalOpen)}</strong> (${openInstallments.length} parcela(s))</div>` +
+        '<div class="list-stack">' +
+        openInstallments
+          .slice(0, 5)
+          .map(({ sale, inst }) => {
+            const isOverdue = inst.dueDate && inst.dueDate < todayIso;
+            const isToday = inst.dueDate && inst.dueDate === todayIso;
+            const statusBadge = isOverdue
+              ? '<span class="badge badge-err">Atrasada</span>'
+              : isToday
+              ? '<span class="badge badge-warn">Vence hoje</span>'
+              : `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>`;
+            const waUrl = buildInstallmentReminderUrl(sale, inst);
+            return `
+              <div class="row-card">
+                <div class="row-main">
+                  <strong>${escapeHtml(sale.clientName || 'Cliente avulsa')} — ${formatMoney(inst.amount)}</strong>
+                  <span class="row-meta">${escapeHtml(sale.productName)} • Parcela ${inst.number}/${sale.installments.length} ${inst.dueDate ? `• Prev.: ${formatISODateBR(inst.dueDate)}` : ''}</span>
+                </div>
+                <div class="row-actions">
+                  ${statusBadge}
+                  ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Cobrar</a>` : ''}
+                  <button class="btn btn-soft btn-sm" data-toggle-inst="${inst.number}" data-sale-id="${sale.id}">✅ Receber</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('') +
+        '</div>';
+    }
+
+    // Atenção ao estoque
+    const lowProducts = state.products.filter((p) => getProductTotalQty(p) <= 2);
+    if (lowProducts.length === 0) {
+      $('home-low-stock').innerHTML = '<div class="row-meta">Tudo tranquilo no estoque! Nenhuma peça com saldo baixo.</div>';
+    } else {
+      $('home-low-stock').innerHTML =
+        '<div class="list-stack">' +
+        lowProducts
+          .slice(0, 6)
+          .map((p) => {
+            const total = getProductTotalQty(p);
+            return `
+              <div class="row-card">
+                <div class="row-main">
+                  <strong>${escapeHtml(p.name)}</strong>
+                  <span class="row-meta">${escapeHtml(p.category)} • ${formatMoney(p.price)}</span>
+                </div>
+                <div class="row-actions">
+                  ${getStockBadge(total)}
+                  <button class="btn btn-soft btn-sm" data-edit-product="${p.id}">Ajustar</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('') +
+        '</div>';
+    }
+  }
+
+  // ---------- Render: Estoque ----------
+  function populateStockFilterOptions() {
+    const cats = [...new Set(state.products.map((p) => p.category).filter(Boolean))].sort();
+    const currentCat = $('stock-filter-cat').value;
+    $('stock-filter-cat').innerHTML =
+      '<option value="">Todas categorias</option>' +
+      cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    $('stock-filter-cat').value = cats.includes(currentCat) ? currentCat : '';
+
+    const sizes = new Set();
+    state.products.forEach((p) => (p.variants || []).forEach((v) => v.size && sizes.add(v.size.toUpperCase())));
+    const sizeOrder = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'ÚNICO'];
+    const sortedSizes = [...sizes].sort((a, b) => {
+      const ia = sizeOrder.indexOf(a);
+      const ib = sizeOrder.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+    const currentSize = $('stock-filter-size').value;
+    $('stock-filter-size').innerHTML =
+      '<option value="">Todos tamanhos</option>' +
+      sortedSizes.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+    $('stock-filter-size').value = sortedSizes.includes(currentSize) ? currentSize : '';
+  }
+
+  function renderStock() {
+    populateStockFilterOptions();
+    const query = $('stock-search').value.trim().toLowerCase();
+    const cat = $('stock-filter-cat').value;
+    const size = $('stock-filter-size').value;
+    const avail = $('stock-filter-avail').value;
+
+    const filtered = state.products.filter((p) => {
+      if (cat && p.category !== cat) return false;
+      if (size && !(p.variants || []).some((v) => String(v.size).toUpperCase() === size && Number(v.qty) > 0)) {
+        return false;
+      }
+      const total = getProductTotalQty(p);
+      if (avail === 'available' && total <= 0) return false;
+      if (avail === 'noprice' && Number(p.price) > 0) return false;
+      if (avail === 'low' && (total <= 0 || total > 2)) return false;
+      if (avail === 'empty' && total > 0) return false;
+
+      if (query) {
+        const hay = [
+          p.name,
+          p.category,
+          p.notes,
+          ...(p.variants || []).map((v) => `${v.color} ${v.size}`),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      $('products-grid').innerHTML =
+        '<div class="empty-state" style="grid-column:1/-1;">Nenhuma peça encontrada com esse filtro. Clique em <strong>+ Nova Peça</strong> para cadastrar.</div>';
+      return;
+    }
+
+    $('products-grid').innerHTML = filtered
+      .map((p) => {
+        const total = getProductTotalQty(p);
+        const thumb = p.photo
+          ? `<img src="${p.photo}" alt="${escapeHtml(p.name)}" />`
+          : '<span>👗</span>';
+
+        const variantsHtml = (p.variants || [])
+          .map(
+            (v) => `
+          <div class="variant-row">
+            <div class="variant-label">
+              ${
+                v.photo
+                  ? `<img src="${v.photo}" alt="${escapeHtml(v.color)}" class="var-mini-thumb" data-zoom-photo="${v.photo}" data-zoom-title="${escapeHtml(p.name)} — ${escapeHtml(v.color)}" data-zoom-caption="${Number(p.price) > 0 ? formatMoney(p.price) : 'Preço a definir'} • Tam. ${escapeHtml(v.size)} (${v.qty} disp.)" title="Ampliar foto ${escapeHtml(v.color)}" />`
+                  : ''
+              }
+              <span class="size-pill">${escapeHtml(v.size)}</span>
+              <span>${escapeHtml(v.color)}</span>
+            </div>
+            <div class="qty-controls">
+              <button class="qty-btn" data-qty-delta="-1" data-prod-id="${p.id}" data-var-id="${v.id}" title="Diminuir">−</button>
+              <strong style="min-width:18px;text-align:center;color:${Number(v.qty) <= 0 ? 'var(--err-text)' : 'var(--ink)'};">${v.qty}</strong>
+              <button class="qty-btn" data-qty-delta="1" data-prod-id="${p.id}" data-var-id="${v.id}" title="Aumentar">+</button>
+            </div>
+          </div>
+        `
+          )
+          .join('');
+
+        return `
+          <article class="product-card">
+            <div class="product-top">
+              <div class="product-thumb ${p.photo ? 'clickable' : ''}" ${
+          p.photo
+            ? `data-zoom-photo="${p.photo}" data-zoom-title="${escapeHtml(p.name)}" data-zoom-caption="${Number(p.price) > 0 ? formatMoney(p.price) : 'Preço a definir'} • ${escapeHtml(p.category)}"`
+            : ''
+        }>${thumb}</div>
+              <div class="product-info">
+                <div class="product-cat">${escapeHtml(p.category)}</div>
+                <h3 class="product-name">${escapeHtml(p.name)}</h3>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                  ${formatPriceOrPending(p.price)}
+                  ${getStockBadge(total)}
+                </div>
+                ${p.notes ? `<div class="row-meta" style="margin-top:4px;">${escapeHtml(p.notes)}</div>` : ''}
+              </div>
+            </div>
+            <div class="variants-list">
+              ${variantsHtml || '<div class="row-meta">Sem variações cadastradas.</div>'}
+            </div>
+            <div class="product-actions">
+              <button class="btn btn-soft btn-sm" data-edit-product="${p.id}">✏️ Editar</button>
+              <button class="btn btn-danger btn-sm" data-delete-product="${p.id}">Excluir</button>
+              <button class="btn btn-primary btn-sm" data-sell-product="${p.id}" ${total <= 0 ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>🛍️ Vender</button>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  // ---------- Render: Clientes ----------
+  function renderClients() {
+    const query = $('client-search').value.trim().toLowerCase();
+    const list = state.clients.filter((c) => {
+      if (activeClientTab === 'today' && !isBirthdayToday(c.birthDate)) return false;
+      if (activeClientTab === 'month' && !isBirthdayThisMonth(c.birthDate)) return false;
+      if (query) {
+        const hay = `${c.name} ${c.phone} ${c.instagram} ${c.notes}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+
+    if (list.length === 0) {
+      $('clients-list').innerHTML =
+        '<div class="empty-state">Nenhuma cliente encontrada neste filtro.</div>';
+      return;
+    }
+
+    $('clients-list').innerHTML = list
+      .map((c) => {
+        const todayBday = isBirthdayToday(c.birthDate);
+        const msg = todayBday
+          ? buildBirthdayMessage(c.name)
+          : `Olá ${String(c.name).split(/\s+/)[0]}! Tudo bem? Aqui é da Alle Closet 💕`;
+        const waUrl = buildWhatsAppUrl(c.phone, msg);
+
+        return `
+          <div class="row-card">
+            <div class="row-main">
+              <strong>
+                ${escapeHtml(c.name)}
+                ${todayBday ? '<span class="badge badge-warn">🎂 Aniversário Hoje!</span>' : ''}
+                ${c.inRaffle ? '<span class="badge badge-soft">🎟️ Sorteio</span>' : ''}
+              </strong>
+              <span class="row-meta">
+                📱 ${escapeHtml(c.phone)}
+                ${c.birthDate ? ` • 🎂 ${escapeHtml(c.birthDate)}` : ''}
+                ${c.instagram ? ` • ${escapeHtml(c.instagram)}` : ''}
+              </span>
+              ${c.notes ? `<span class="row-meta">📝 ${escapeHtml(c.notes)}</span>` : ''}
+            </div>
+            <div class="row-actions">
+              <a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">
+                ${todayBday ? '🎂 Enviar Parabéns' : '💬 WhatsApp'}
+              </a>
+              <button class="btn btn-soft btn-sm" data-edit-client="${c.id}">Editar</button>
+              <button class="btn btn-danger btn-sm" data-delete-client="${c.id}">Excluir</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // ---------- Render: Vendas ----------
+  function renderSales() {
+    const now = new Date();
+    const todayStr = toLocalISODate(now);
+    const monthStr = todayStr.slice(0, 7);
+
+    const totalToday = state.sales
+      .filter((s) => s.createdAt.slice(0, 10) === todayStr)
+      .reduce((sum, s) => sum + Number(s.total || 0), 0);
+    const totalMonth = state.sales
+      .filter((s) => s.createdAt.slice(0, 7) === monthStr)
+      .reduce((sum, s) => sum + Number(s.total || 0), 0);
+
+    let totalPending = 0;
+    let openInstCount = 0;
+    let overdueCount = 0;
+    state.sales.forEach((s) => {
+      const fin = getSaleFinancials(s);
+      totalPending += fin.pendingAmount;
+      openInstCount += fin.pendingCount;
+      overdueCount += fin.overdueCount;
+    });
+
+    $('sales-kpis').innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Vendido Hoje</div>
+        <div class="kpi-value">${formatMoney(totalToday)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Vendido no Mês</div>
+        <div class="kpi-value">${formatMoney(totalMonth)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">A Receber (Crediário)</div>
+        <div class="kpi-value" style="color:${totalPending > 0 ? 'var(--warn-text)' : 'var(--ok-text)'};">${formatMoney(totalPending)}</div>
+        <div class="kpi-sub">${openInstCount > 0 ? `${openInstCount} parcela(s)${overdueCount ? ` • ${overdueCount} atrasada(s)` : ''}` : 'Nenhuma em aberto'}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total de Vendas</div>
+        <div class="kpi-value">${state.sales.length}</div>
+      </div>
+    `;
+
+    const filteredSales = state.sales.filter((s) => {
+      const fin = getSaleFinancials(s);
+      if (activeSalesTab === 'pending') return !fin.isSettled;
+      if (activeSalesTab === 'paid') return fin.isSettled;
+      return true;
+    });
+
+    if (filteredSales.length === 0) {
+      $('sales-list').innerHTML =
+        state.sales.length === 0
+          ? '<div class="empty-state">Nenhuma venda registrada ainda. Clique em <strong>+ Nova Venda</strong> para testar a baixa automática do estoque.</div>'
+          : '<div class="empty-state">Nenhuma venda encontrada neste filtro.</div>';
+      return;
+    }
+
+    $('sales-list').innerHTML = [...filteredSales]
+      .reverse()
+      .map((s) => {
+        const fin = getSaleFinancials(s);
+        let statusBadge = '';
+        if (fin.isInstallment) {
+          if (fin.isSettled) {
+            statusBadge = '<span class="badge badge-ok">✅ Quitada</span>';
+          } else if (fin.overdueCount > 0) {
+            statusBadge = `<span class="badge badge-err">⚠️ ${fin.overdueCount} atrasada(s) • Falta ${formatMoney(fin.pendingAmount)}</span>`;
+          } else {
+            statusBadge = `<span class="badge badge-warn">⏳ Falta ${formatMoney(fin.pendingAmount)}</span>`;
+          }
+        }
+
+        const installmentsHtml = fin.isInstallment
+          ? `
+          <div class="sale-installments">
+            <div class="row-meta">
+              ${fin.downPayment > 0 ? `Entrada: <strong>${formatMoney(fin.downPayment)}</strong> (${escapeHtml(s.downPaymentMethod || 'Pix')}) • ` : 'Sem entrada • '}
+              Recebido: <strong>${formatMoney(fin.received)}</strong> de <strong>${formatMoney(s.total)}</strong>
+              ${s.saleNotes ? ` • Obs.: ${escapeHtml(s.saleNotes)}` : ''}
+            </div>
+            ${s.installments
+              .map((inst) => {
+                const isOverdue = !inst.paid && inst.dueDate && inst.dueDate < todayStr;
+                const isToday = !inst.paid && inst.dueDate && inst.dueDate === todayStr;
+                const rowClass = inst.paid ? 'paid' : isOverdue ? 'overdue' : '';
+                const waUrl = !inst.paid ? buildInstallmentReminderUrl(s, inst) : '';
+                const pill = inst.paid
+                  ? `<span class="badge badge-ok">Paga${inst.paidAt ? ` em ${formatISODateBR(inst.paidAt)}` : ''}</span>`
+                  : isOverdue
+                  ? `<span class="badge badge-err">Atrasada (${formatISODateBR(inst.dueDate)})</span>`
+                  : isToday
+                  ? `<span class="badge badge-warn">Vence hoje</span>`
+                  : `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>`;
+                return `
+                  <div class="inst-item ${rowClass}">
+                    <div>
+                      <strong>Parcela ${inst.number}/${s.installments.length}</strong> • ${formatMoney(inst.amount)}
+                      ${pill}
+                    </div>
+                    <div class="row-actions">
+                      ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Lembrar</a>` : ''}
+                      <button class="btn ${inst.paid ? 'btn-soft' : 'btn-primary'} btn-sm" data-toggle-inst="${inst.number}" data-sale-id="${s.id}">
+                        ${inst.paid ? '↩️ Desfazer' : '✅ Receber'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+          : '';
+
+        return `
+      <div class="row-card">
+        <div class="row-main">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>${escapeHtml(s.productName)} (${escapeHtml(s.variantLabel)}) × ${s.qty}</strong>
+            ${statusBadge}
+          </div>
+          <span class="row-meta">
+            ${formatDateShort(s.createdAt)} • ${escapeHtml(s.payment)}
+            ${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)}` : ''}
+          </span>
+        </div>
+        <div class="row-actions">
+          <strong style="color:var(--accent);font-size:1rem;">${formatMoney(s.total)}</strong>
+          <button class="btn btn-danger btn-sm" data-cancel-sale="${s.id}" title="Estornar venda e devolver ao estoque">Estornar</button>
+        </div>
+        ${installmentsHtml}
+      </div>
+    `;
+      })
+      .join('');
+  }
+
+  // ---------- Render: Sorteio ----------
+  function renderRaffle() {
+    $('raffle-count').textContent = state.raffleEntries.length;
+
+    if (state.raffleWinner) {
+      const w = state.raffleWinner;
+      const waMsg = `Olá ${String(w.name).split(/\s+/)[0]}! 🎉 Parabéns! Você foi a grande ganhadora do Sorteio da Alle Closet (Cupom #${String(w.ticketNumber).padStart(3, '0')})! 💕✨`;
+      $('raffle-winner-area').innerHTML = `
+        <div class="winner-box">
+          <div style="font-size:0.85rem;text-transform:uppercase;letter-spacing:1.2px;color:var(--accent);font-weight:700;">🏆 Ganhadora Sorteada</div>
+          <h3 style="margin:6px 0 4px;font-family:Georgia,serif;font-size:1.5rem;">
+            Cupom #${String(w.ticketNumber).padStart(3, '0')} — ${escapeHtml(w.name)}
+          </h3>
+          <div class="row-meta" style="margin-bottom:12px;">📱 ${escapeHtml(w.phone)} ${w.birthDate ? `• 🎂 ${escapeHtml(w.birthDate)}` : ''}</div>
+          <a href="${buildWhatsAppUrl(w.phone, waMsg)}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Avisar Ganhadora no WhatsApp</a>
+        </div>
+      `;
+    } else {
+      $('raffle-winner-area').innerHTML = '';
+    }
+
+    if (state.raffleEntries.length === 0) {
+      $('raffle-list').innerHTML =
+        '<div class="empty-state">Nenhuma fichinha lançada ainda. Clique em <strong>+ Lançar Fichinha</strong> para cadastrar.</div>';
+      return;
+    }
+
+    $('raffle-list').innerHTML = [...state.raffleEntries]
+      .reverse()
+      .map(
+        (r) => `
+      <div class="row-card">
+        <div class="row-main">
+          <strong>Cupom #${String(r.ticketNumber).padStart(3, '0')} — ${escapeHtml(r.name)}</strong>
+          <span class="row-meta">📱 ${escapeHtml(r.phone)} ${r.birthDate ? `• 🎂 ${escapeHtml(r.birthDate)}` : ''}</span>
+        </div>
+        <div class="row-actions">
+          <button class="btn btn-danger btn-sm" data-delete-raffle="${r.id}">Remover</button>
+        </div>
+      </div>
+    `
+      )
+      .join('');
+  }
+
+  function renderAll() {
+    if (!state) return;
+    renderHome();
+    renderStock();
+    renderClients();
+    renderSales();
+    renderRaffle();
+  }
+
+  // ---------- Modal: Produto + Grade ----------
+  function addVariantBuilderRow(variant = { id: uid('var'), color: '', size: 'M', qty: 1, photo: '' }) {
+    const row = document.createElement('div');
+    row.className = 'variant-builder-row';
+    row.dataset.varId = variant.id || uid('var');
+    row.dataset.varPhoto = variant.photo || '';
+    row.innerHTML = `
+      <input type="text" class="input var-color" placeholder="Cor (ex: Preto)" value="${escapeHtml(variant.color)}" required />
+      <select class="select var-size">
+        ${['PP', 'P', 'M', 'G', 'GG', 'XG', '36', '38', '40', '42', '44', 'ÚNICO']
+          .map((s) => `<option value="${s}" ${String(variant.size).toUpperCase() === s ? 'selected' : ''}>${s}</option>`)
+          .join('')}
+      </select>
+      <input type="number" min="0" class="input var-qty" placeholder="Qtd" value="${Number(variant.qty ?? 1)}" required />
+      <button type="button" class="btn btn-danger btn-sm btn-remove-var" title="Remover linha">✕</button>
+    `;
+    row.querySelector('.btn-remove-var').addEventListener('click', () => {
+      if ($('variant-builder-list').children.length > 1) {
+        row.remove();
+      } else {
+        showToast('A peça precisa ter pelo menos 1 variação.');
+      }
+    });
+    $('variant-builder-list').appendChild(row);
+  }
+
+  function openProductModal(productId = null) {
+    const product = productId ? state.products.find((p) => p.id === productId) : null;
+    $('modal-product-title').textContent = product ? 'Editar Peça' : 'Nova Peça';
+    $('prod-id').value = product ? product.id : '';
+    $('prod-name').value = product ? product.name : '';
+    $('prod-category').value = product ? product.category : 'Vestidos';
+    $('prod-price').value = product && Number(product.price) > 0 ? product.price : '';
+    $('prod-cost').value = product && product.cost ? product.cost : '';
+    $('prod-notes').value = product ? product.notes || '' : '';
+    $('prod-photo-file').value = '';
+
+    currentPhotoData = product ? product.photo || '' : '';
+    if (currentPhotoData) {
+      $('prod-photo-preview').src = currentPhotoData;
+      $('prod-photo-preview-wrap').style.display = 'block';
+    } else {
+      $('prod-photo-preview-wrap').style.display = 'none';
+    }
+
+    $('variant-builder-list').innerHTML = '';
+    if (product && product.variants && product.variants.length) {
+      product.variants.forEach((v) => addVariantBuilderRow(v));
+    } else {
+      addVariantBuilderRow({ id: uid('var'), color: '', size: 'P', qty: 1 });
+      addVariantBuilderRow({ id: uid('var'), color: '', size: 'M', qty: 1 });
+    }
+    openModal('modal-product');
+  }
+
+  async function saveProductForm(e) {
+    e.preventDefault();
+    const id = $('prod-id').value;
+    const variants = [...$('variant-builder-list').children].map((row) => ({
+      id: row.dataset.varId || uid('var'),
+      color: row.querySelector('.var-color').value.trim(),
+      size: row.querySelector('.var-size').value,
+      qty: Math.max(0, parseInt(row.querySelector('.var-qty').value || '0', 10)),
+      photo: row.dataset.varPhoto || '',
+    }));
+
+    let finalPhoto = currentPhotoData;
+    try {
+      if (finalPhoto && finalPhoto.startsWith('data:image')) {
+        finalPhoto = await window.AlleStorage.uploadPhotoDataUrl(finalPhoto, 'peca');
+      }
+    } catch (err) {
+      showToast('Foto salva localmente (erro no upload na nuvem).');
+    }
+
+    const payload = {
+      id: id || uid('prod'),
+      name: $('prod-name').value.trim(),
+      category: $('prod-category').value,
+      price: parseFloat($('prod-price').value || '0') || 0,
+      cost: parseFloat($('prod-cost').value || '0') || 0,
+      notes: $('prod-notes').value.trim(),
+      photo: finalPhoto,
+      variants,
+      createdAt: id ? (state.products.find((p) => p.id === id)?.createdAt || new Date().toISOString()) : new Date().toISOString(),
+    };
+
+    if (id) {
+      const idx = state.products.findIndex((p) => p.id === id);
+      if (idx !== -1) state.products[idx] = payload;
+    } else {
+      state.products.unshift(payload);
+    }
+    try {
+      await window.AlleStorage.saveProduct(state, payload);
+      showToast(id ? 'Peça atualizada!' : 'Peça cadastrada!');
+    } catch (err) {
+      showToast(err.message || 'Erro ao salvar peça na nuvem.');
+    }
+    closeModal('modal-product');
+    renderAll();
+  }
+
+  // ---------- Modal: Cliente & Sorteio ----------
+  function addRaffleEntryForClient(client) {
+    const exists = state.raffleEntries.some(
+      (r) => r.clientId === client.id || (normalizePhoneBR(r.phone) && normalizePhoneBR(r.phone) === normalizePhoneBR(client.phone))
+    );
+    if (exists) return null;
+    const maxNum = state.raffleEntries.reduce((m, r) => Math.max(m, r.ticketNumber || 0), 0);
+    const entry = {
+      id: uid('raf'),
+      ticketNumber: maxNum + 1,
+      clientId: client.id,
+      name: client.name,
+      phone: client.phone,
+      birthDate: client.birthDate,
+      createdAt: new Date().toISOString(),
+    };
+    state.raffleEntries.push(entry);
+    return entry;
+  }
+
+  function openClientModal(clientId = null, forceRaffle = false) {
+    const client = clientId ? state.clients.find((c) => c.id === clientId) : null;
+    $('modal-client-title').textContent = forceRaffle
+      ? 'Lançar Fichinha do Sorteio'
+      : client
+      ? 'Editar Cliente'
+      : 'Nova Cliente';
+    $('raffle-scan-box').style.display = forceRaffle ? 'flex' : 'none';
+    $('cli-scan-photo').value = '';
+    $('cli-id').value = client ? client.id : '';
+    $('cli-name').value = client ? client.name : '';
+    $('cli-phone').value = client ? client.phone : '';
+    $('cli-birth').value = client ? client.birthDate || '' : '';
+    $('cli-insta').value = client ? client.instagram || '' : '';
+    $('cli-notes').value = client ? client.notes || '' : '';
+    $('cli-in-raffle').checked = forceRaffle ? true : Boolean(client?.inRaffle);
+    openModal('modal-client');
+  }
+
+  async function saveClientForm(e) {
+    e.preventDefault();
+    const id = $('cli-id').value;
+    const inRaffle = $('cli-in-raffle').checked;
+    const phone = $('cli-phone').value.trim();
+
+    let existingByPhone = null;
+    if (!id) {
+      const norm = normalizePhoneBR(phone);
+      existingByPhone = state.clients.find((c) => normalizePhoneBR(c.phone) === norm);
+    }
+
+    const targetId = id || existingByPhone?.id || uid('cli');
+    const payload = {
+      id: targetId,
+      name: $('cli-name').value.trim(),
+      phone,
+      birthDate: $('cli-birth').value.trim(),
+      instagram: $('cli-insta').value.trim(),
+      notes: $('cli-notes').value.trim(),
+      inRaffle: inRaffle || Boolean(existingByPhone?.inRaffle),
+      createdAt:
+        (id && state.clients.find((c) => c.id === id)?.createdAt) ||
+        existingByPhone?.createdAt ||
+        new Date().toISOString(),
+    };
+
+    const idx = state.clients.findIndex((c) => c.id === targetId);
+    if (idx !== -1) {
+      state.clients[idx] = payload;
+    } else {
+      state.clients.unshift(payload);
+    }
+
+    const newRaffleEntry = inRaffle ? addRaffleEntryForClient(payload) : null;
+
+    try {
+      await window.AlleStorage.saveClient(state, payload);
+      if (newRaffleEntry) {
+        await window.AlleStorage.saveRaffleEntry(state, newRaffleEntry);
+      }
+      showToast(inRaffle ? 'Cliente e cupom do sorteio salvos!' : 'Cliente salva!');
+    } catch (err) {
+      showToast(err.message || 'Erro ao salvar na nuvem.');
+    }
+    closeModal('modal-client');
+    renderAll();
+  }
+
+  // ---------- Modal: Venda ----------
+  function populateSaleVariantOptions() {
+    const prodId = $('sale-product').value;
+    const product = state.products.find((p) => p.id === prodId);
+    if (!product) {
+      $('sale-variant').innerHTML = '<option value="">Sem variações</option>';
+      return;
+    }
+    const available = (product.variants || []).filter((v) => Number(v.qty) > 0);
+    if (available.length === 0) {
+      $('sale-variant').innerHTML = '<option value="">Sem estoque disponível</option>';
+    } else {
+      $('sale-variant').innerHTML = available
+        .map((v) => `<option value="${v.id}">${escapeHtml(v.color)} • Tam. ${escapeHtml(v.size)} (disp.: ${v.qty})</option>`)
+        .join('');
+    }
+    $('sale-price').value = Number(product.price || 0).toFixed(2);
+    updateSaleTotalPreview();
+  }
+
+  function isInstallmentPaymentSelected() {
+    return $('sale-payment').value === 'Parcelado na Loja';
+  }
+
+  function rebuildInstallmentsPreview() {
+    const qty = Math.max(1, parseInt($('sale-qty').value || '1', 10));
+    const price = parseFloat($('sale-price').value || '0') || 0;
+    const total = Math.max(0, qty * price);
+    const downPayment = Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0);
+    const remaining = Math.max(0, Math.round((total - downPayment) * 100) / 100);
+    const count = Math.min(12, Math.max(1, parseInt($('sale-installment-count').value || '1', 10)));
+    const firstDue = $('sale-first-due').value || addMonthsISO(toLocalISODate(), 1);
+
+    $('sale-down-method').disabled = downPayment <= 0;
+
+    const totalCents = Math.round(remaining * 100);
+    const baseCents = Math.floor(totalCents / count);
+    const remainderCents = totalCents - baseCents * count;
+
+    const rows = [];
+    for (let i = 0; i < count; i++) {
+      const cents = baseCents + (i === count - 1 ? remainderCents : 0);
+      const amount = (cents / 100).toFixed(2);
+      const dueDate = addMonthsISO(firstDue, i);
+      rows.push(`
+        <div class="installment-preview-row" data-inst-row="${i + 1}">
+          <strong>${i + 1}ª parc.</strong>
+          <input type="date" class="input inst-due-input" value="${dueDate}" required />
+          <input type="number" step="0.01" min="0.01" class="input inst-amt-input" value="${amount}" required />
+        </div>
+      `);
+    }
+    $('sale-installments-preview').innerHTML = rows.join('');
+    updateSaleTotalPreview();
+  }
+
+  function toggleInstallmentBox() {
+    const show = isInstallmentPaymentSelected();
+    $('sale-installment-box').style.display = show ? 'flex' : 'none';
+    if (show) {
+      if (!$('sale-first-due').value) {
+        $('sale-first-due').value = addMonthsISO(toLocalISODate(), 1);
+      }
+      rebuildInstallmentsPreview();
+    } else {
+      updateSaleTotalPreview();
+    }
+  }
+
+  function updateSaleTotalPreview() {
+    const qty = Math.max(1, parseInt($('sale-qty').value || '1', 10));
+    const price = parseFloat($('sale-price').value || '0') || 0;
+    const total = qty * price;
+    if (isInstallmentPaymentSelected()) {
+      const down = Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0);
+      const count = Math.min(12, Math.max(1, parseInt($('sale-installment-count').value || '1', 10)));
+      const rest = Math.max(0, total - down);
+      $('sale-total-preview').textContent = `Total: ${formatMoney(total)} • Entrada: ${formatMoney(down)} • Restante: ${formatMoney(rest)} (${count}x)`;
+    } else {
+      $('sale-total-preview').textContent = `Total: ${formatMoney(total)}`;
+    }
+  }
+
+  function openSaleModal(preselectedProductId = null) {
+    const availableProducts = state.products.filter((p) => getProductTotalQty(p) > 0);
+    if (availableProducts.length === 0) {
+      showToast('Cadastre peças com estoque antes de registrar uma venda.');
+      return;
+    }
+
+    $('sale-product').innerHTML = availableProducts
+      .map((p) => `<option value="${p.id}">${escapeHtml(p.name)} — ${formatMoney(p.price)}</option>`)
+      .join('');
+
+    if (preselectedProductId && availableProducts.some((p) => p.id === preselectedProductId)) {
+      $('sale-product').value = preselectedProductId;
+    }
+
+    $('sale-client').innerHTML =
+      '<option value="">Venda avulsa (sem cliente)</option>' +
+      state.clients.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+
+    $('sale-qty').value = 1;
+    $('sale-payment').value = 'Pix';
+    $('sale-down-payment').value = '0';
+    $('sale-down-method').value = 'Pix';
+    $('sale-installment-count').value = '2';
+    $('sale-first-due').value = addMonthsISO(toLocalISODate(), 1);
+    $('sale-notes').value = '';
+    populateSaleVariantOptions();
+    toggleInstallmentBox();
+    openModal('modal-sale');
+  }
+
+  async function saveSaleForm(e) {
+    e.preventDefault();
+    const prodId = $('sale-product').value;
+    const varId = $('sale-variant').value;
+    const qty = Math.max(1, parseInt($('sale-qty').value || '1', 10));
+    const unitPrice = parseFloat($('sale-price').value || '0') || 0;
+    const total = Math.round(qty * unitPrice * 100) / 100;
+    const payment = $('sale-payment').value;
+
+    const product = state.products.find((p) => p.id === prodId);
+    const variant = product?.variants.find((v) => v.id === varId);
+    if (!product || !variant) {
+      showToast('Selecione uma peça e variação válida.');
+      return;
+    }
+    if (qty > Number(variant.qty)) {
+      showToast(`Estoque insuficiente: só há ${variant.qty} unidade(s) nessa variação.`);
+      return;
+    }
+
+    let downPayment = 0;
+    let downPaymentMethod = '';
+    let installments = [];
+    let saleNotes = '';
+
+    if (payment === 'Parcelado na Loja') {
+      downPayment = Math.round(Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0) * 100) / 100;
+      if (downPayment >= total && total > 0) {
+        showToast('Se a entrada já cobre o total, selecione pagamento à vista (Pix/Dinheiro/Cartão).');
+        return;
+      }
+      downPaymentMethod = downPayment > 0 ? $('sale-down-method').value : '';
+      saleNotes = $('sale-notes').value.trim();
+
+      const rows = [...$('sale-installments-preview').querySelectorAll('[data-inst-row]')];
+      installments = rows.map((row, idx) => ({
+        number: idx + 1,
+        dueDate: row.querySelector('.inst-due-input').value || toLocalISODate(),
+        amount: Math.round((parseFloat(row.querySelector('.inst-amt-input').value || '0') || 0) * 100) / 100,
+        paid: false,
+        paidAt: '',
+      }));
+      if (installments.length === 0 || installments.some((i) => i.amount <= 0)) {
+        showToast('Confira o valor das parcelas antes de confirmar.');
+        return;
+      }
+    }
+
+    variant.qty = Number(variant.qty) - qty;
+    const client = state.clients.find((c) => c.id === $('sale-client').value);
+
+    const newSale = {
+      id: uid('sale'),
+      productId: product.id,
+      variantId: variant.id,
+      productName: product.name,
+      variantLabel: `${variant.color} • ${variant.size}`,
+      qty,
+      unitPrice,
+      total,
+      clientId: client?.id || '',
+      clientName: client?.name || '',
+      payment,
+      downPayment,
+      downPaymentMethod,
+      installments,
+      saleNotes,
+      createdAt: new Date().toISOString(),
+    };
+    state.sales.push(newSale);
+
+    try {
+      await window.AlleStorage.saveSale(state, newSale, product);
+      showToast(payment === 'Parcelado na Loja' ? 'Venda parcelada registrada!' : 'Venda registrada e estoque atualizado!');
+    } catch (err) {
+      showToast(err.message || 'Erro ao registrar venda na nuvem.');
+    }
+    closeModal('modal-sale');
+    renderAll();
+  }
+
+  // ---------- Eventos Globais ----------
+  function bindEvents() {
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+
+    document.querySelectorAll('[data-go-view]').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.goView));
+    });
+
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+    });
+
+    $('btn-clear-demo').addEventListener('click', async () => {
+      if (!confirm('Remover os clientes de exemplo (mantendo seus vestidos já cadastrados)?')) return;
+      state.isDemoData = false;
+      state.products = (state.products || []).filter((p) => !p.id.startsWith('prod_demo_'));
+      state.clients = (state.clients || []).filter((c) => !c.id.startsWith('cli_demo_'));
+      state.raffleEntries = (state.raffleEntries || []).filter((r) => !r.id.startsWith('raf_demo_'));
+      await persist();
+      renderAll();
+      showToast('Exemplos removidos! Seus vestidos foram mantidos.');
+    });
+
+    // Ações rápidas
+    $('btn-home-new-sale').addEventListener('click', () => openSaleModal());
+    $('btn-new-sale').addEventListener('click', () => openSaleModal());
+    $('btn-new-product').addEventListener('click', () => openProductModal());
+    $('btn-quick-add-product').addEventListener('click', () => openProductModal());
+    $('btn-new-client').addEventListener('click', () => openClientModal());
+    $('btn-quick-add-client').addEventListener('click', () => openClientModal());
+    $('btn-new-raffle-entry').addEventListener('click', () => openClientModal(null, true));
+
+    // QR Code do Sorteio para Balcão
+    $('btn-open-qr').addEventListener('click', () => {
+      const cfg = window.AlleStorage.getCloudConfig();
+      const baseOrigin =
+        cfg.publicSiteUrl ||
+        (window.location.protocol.startsWith('http')
+          ? window.location.href.replace(/index\.html.*$/i, '').replace(/\/$/, '')
+          : 'https://SEU-SITE-NO-NETLIFY.netlify.app');
+      let raffleUrl = `${baseOrigin.replace(/\/$/, '')}/sorteio.html`;
+      if (cfg.supabaseUrl && cfg.supabaseAnonKey) {
+        raffleUrl += `?u=${encodeURIComponent(cfg.supabaseUrl)}&k=${encodeURIComponent(cfg.supabaseAnonKey)}`;
+      }
+      $('qr-link-input').value = raffleUrl;
+      const box = $('qr-canvas-box');
+      box.innerHTML = '';
+      if (window.QRCode) {
+        new window.QRCode(box, {
+          text: raffleUrl,
+          width: 190,
+          height: 190,
+          colorDark: '#241F1C',
+          colorLight: '#FFFFFF',
+        });
+      } else {
+        box.innerHTML = '<div class="row-meta" style="padding:20px;">QR Code aparece automaticamente quando aberto com internet.</div>';
+      }
+      openModal('modal-qrcode');
+    });
+
+    $('btn-copy-qr-link').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('qr-link-input').value);
+        showToast('Link copiado!');
+      } catch {
+        $('qr-link-input').select();
+        showToast('Selecione e copie o link.');
+      }
+    });
+
+    // Leitura automática de fichinha por foto (IA)
+    $('cli-scan-photo').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      showToast('Lendo fichinha pela foto...');
+      try {
+        const compressed = await compressImage(file);
+        const parsed = await window.AlleStorage.scanRafflePhoto(compressed);
+        if (parsed.name) $('cli-name').value = parsed.name;
+        if (parsed.phone) $('cli-phone').value = parsed.phone;
+        if (parsed.birthDate) $('cli-birth').value = parsed.birthDate;
+        showToast('Dados preenchidos! Confira e clique em Salvar.');
+      } catch (err) {
+        showToast(err.message || 'Ative a nuvem + IA para ler fotos automaticamente.');
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    // Filtros de estoque & clientes
+    ['stock-search', 'stock-filter-cat', 'stock-filter-size', 'stock-filter-avail'].forEach((id) => {
+      $(id).addEventListener('input', renderStock);
+      $(id).addEventListener('change', renderStock);
+    });
+    $('client-search').addEventListener('input', renderClients);
+
+    $('client-tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-client-tab]');
+      if (!btn) return;
+      activeClientTab = btn.dataset.clientTab;
+      document.querySelectorAll('[data-client-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderClients();
+    });
+
+    $('sales-tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-sales-tab]');
+      if (!btn) return;
+      activeSalesTab = btn.dataset.salesTab;
+      document.querySelectorAll('[data-sales-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderSales();
+    });
+
+    // Formulários
+    $('btn-add-variant-row').addEventListener('click', () => addVariantBuilderRow());
+    $('form-product').addEventListener('submit', saveProductForm);
+    $('form-client').addEventListener('submit', saveClientForm);
+    $('form-sale').addEventListener('submit', saveSaleForm);
+    $('cli-birth').addEventListener('input', (e) => maskDateInput(e.target));
+
+    $('prod-photo-file').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        currentPhotoData = await compressImage(file);
+        $('prod-photo-preview').src = currentPhotoData;
+        $('prod-photo-preview-wrap').style.display = 'block';
+      } catch {
+        showToast('Não foi possível carregar essa imagem.');
+      }
+    });
+
+    $('btn-remove-photo').addEventListener('click', () => {
+      currentPhotoData = '';
+      $('prod-photo-file').value = '';
+      $('prod-photo-preview-wrap').style.display = 'none';
+    });
+
+    $('sale-product').addEventListener('change', () => {
+      populateSaleVariantOptions();
+      if (isInstallmentPaymentSelected()) rebuildInstallmentsPreview();
+    });
+    $('sale-qty').addEventListener('input', () => {
+      if (isInstallmentPaymentSelected()) rebuildInstallmentsPreview();
+      else updateSaleTotalPreview();
+    });
+    $('sale-price').addEventListener('input', () => {
+      if (isInstallmentPaymentSelected()) rebuildInstallmentsPreview();
+      else updateSaleTotalPreview();
+    });
+    $('sale-payment').addEventListener('change', toggleInstallmentBox);
+    ['sale-down-payment', 'sale-installment-count', 'sale-first-due'].forEach((id) => {
+      $(id).addEventListener('input', rebuildInstallmentsPreview);
+      $(id).addEventListener('change', rebuildInstallmentsPreview);
+    });
+
+    // Delegação de cliques em cards e listas
+    document.body.addEventListener('click', async (e) => {
+      const zoomEl = e.target.closest('[data-zoom-photo]');
+      if (zoomEl) {
+        $('modal-photo-title').textContent = zoomEl.dataset.zoomTitle || 'Foto da Peça';
+        $('modal-photo-img').src = zoomEl.dataset.zoomPhoto;
+        $('modal-photo-caption').textContent = zoomEl.dataset.zoomCaption || '';
+        openModal('modal-photo');
+        return;
+      }
+
+      const qtyBtn = e.target.closest('[data-qty-delta]');
+      if (qtyBtn) {
+        const prod = state.products.find((p) => p.id === qtyBtn.dataset.prodId);
+        const variant = prod?.variants.find((v) => v.id === qtyBtn.dataset.varId);
+        if (!variant) return;
+        variant.qty = Math.max(0, Number(variant.qty || 0) + parseInt(qtyBtn.dataset.qtyDelta, 10));
+        await window.AlleStorage.saveProduct(state, prod);
+        renderAll();
+        return;
+      }
+
+      const editProd = e.target.closest('[data-edit-product]');
+      if (editProd) return openProductModal(editProd.dataset.editProduct);
+
+      const delProd = e.target.closest('[data-delete-product]');
+      if (delProd) {
+        if (!confirm('Excluir esta peça do catálogo?')) return;
+        const delId = delProd.dataset.deleteProduct;
+        state.products = state.products.filter((p) => p.id !== delId);
+        await window.AlleStorage.deleteProduct(state, delId);
+        renderAll();
+        showToast('Peça excluída.');
+        return;
+      }
+
+      const sellProd = e.target.closest('[data-sell-product]');
+      if (sellProd) return openSaleModal(sellProd.dataset.sellProduct);
+
+      const editCli = e.target.closest('[data-edit-client]');
+      if (editCli) return openClientModal(editCli.dataset.editClient);
+
+      const delCli = e.target.closest('[data-delete-client]');
+      if (delCli) {
+        if (!confirm('Excluir esta cliente?')) return;
+        const delId = delCli.dataset.deleteClient;
+        state.clients = state.clients.filter((c) => c.id !== delId);
+        await window.AlleStorage.deleteClient(state, delId);
+        renderAll();
+        showToast('Cliente removida.');
+        return;
+      }
+
+      const toggleInst = e.target.closest('[data-toggle-inst]');
+      if (toggleInst) {
+        const sale = state.sales.find((s) => s.id === toggleInst.dataset.saleId);
+        const instNum = parseInt(toggleInst.dataset.toggleInst, 10);
+        const inst = sale?.installments?.find((i) => Number(i.number) === instNum);
+        if (!sale || !inst) return;
+        inst.paid = !inst.paid;
+        inst.paidAt = inst.paid ? toLocalISODate() : '';
+        try {
+          await window.AlleStorage.saveSale(state, sale, null);
+          renderAll();
+          showToast(inst.paid ? `Parcela ${inst.number} marcada como paga!` : `Parcela ${inst.number} reaberta.`);
+        } catch (err) {
+          inst.paid = !inst.paid;
+          showToast(err.message || 'Erro ao atualizar parcela.');
+        }
+        return;
+      }
+
+      const cancelSale = e.target.closest('[data-cancel-sale]');
+      if (cancelSale) {
+        const sale = state.sales.find((s) => s.id === cancelSale.dataset.cancelSale);
+        if (!sale || !confirm('Estornar esta venda e devolver a peça ao estoque?')) return;
+        const prod = state.products.find((p) => p.id === sale.productId);
+        const variant = prod?.variants.find((v) => v.id === sale.variantId);
+        if (variant) variant.qty = Number(variant.qty || 0) + Number(sale.qty || 0);
+        state.sales = state.sales.filter((s) => s.id !== sale.id);
+        await window.AlleStorage.deleteSale(state, sale.id, prod);
+        renderAll();
+        showToast('Venda estornada e estoque devolvido.');
+        return;
+      }
+
+      const delRaffle = e.target.closest('[data-delete-raffle]');
+      if (delRaffle) {
+        const delId = delRaffle.dataset.deleteRaffle;
+        state.raffleEntries = state.raffleEntries.filter((r) => r.id !== delId);
+        await window.AlleStorage.deleteRaffleEntry(state, delId);
+        renderAll();
+        showToast('Cupom removido do sorteio.');
+      }
+    });
+
+    // Sortear ganhadora
+    $('btn-draw-winner').addEventListener('click', async () => {
+      if (state.raffleEntries.length === 0) {
+        showToast('Cadastre pelo menos uma fichinha para sortear.');
+        return;
+      }
+      const winner = state.raffleEntries[Math.floor(Math.random() * state.raffleEntries.length)];
+      state.raffleWinner = winner;
+      await window.AlleStorage.saveSettings(state);
+      renderRaffle();
+      showToast(`🎉 Cupom #${String(winner.ticketNumber).padStart(3, '0')} sorteado!`);
+    });
+
+    // Configurações, Nuvem e Backup
+    $('btn-open-settings').addEventListener('click', () => {
+      $('set-bday-msg').value = state.settings?.birthdayMessage || '';
+      const cfg = window.AlleStorage.getCloudConfig();
+      $('cfg-sb-url').value = cfg.supabaseUrl || '';
+      $('cfg-sb-key').value = cfg.supabaseAnonKey || '';
+      $('cfg-site-url').value = cfg.publicSiteUrl || '';
+      openModal('modal-settings');
+    });
+
+    $('btn-save-settings').addEventListener('click', async () => {
+      state.settings.birthdayMessage = $('set-bday-msg').value.trim();
+      await window.AlleStorage.saveSettings(state);
+      renderAll();
+      showToast('Mensagem de aniversário salva!');
+    });
+
+    $('btn-save-cloud-cfg').addEventListener('click', async () => {
+      window.AlleStorage.saveCloudConfig({
+        supabaseUrl: $('cfg-sb-url').value,
+        supabaseAnonKey: $('cfg-sb-key').value,
+        publicSiteUrl: $('cfg-site-url').value,
+      });
+      closeModal('modal-settings');
+      showToast('Configuração salva! Conectando...');
+      await init();
+    });
+
+    $('btn-push-local-cloud').addEventListener('click', async () => {
+      try {
+        const counts = await window.AlleStorage.pushLocalStateToCloud();
+        state = await window.AlleStorage.loadState();
+        renderAll();
+        showToast(`Enviado para nuvem: ${counts.products} peças e ${counts.clients} clientes!`);
+      } catch (err) {
+        showToast(err.message || 'Erro ao enviar dados para a nuvem.');
+      }
+    });
+
+    $('btn-sync-refresh').addEventListener('click', async () => {
+      try {
+        state = await window.AlleStorage.loadState();
+        renderAll();
+        showToast('Dados atualizados da nuvem!');
+      } catch (err) {
+        showToast(err.message || 'Não foi possível atualizar.');
+      }
+    });
+
+    $('form-login').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('login-error').style.display = 'none';
+      const btn = $('btn-login-submit');
+      btn.disabled = true;
+      btn.textContent = 'Entrando...';
+      try {
+        await window.AlleStorage.signIn($('login-email').value.trim(), $('login-pass').value);
+        closeModal('login-overlay');
+        state = await window.AlleStorage.loadState();
+        updateSyncUI(true);
+        renderAll();
+        showToast('Bem-vinda à Alle Closet!');
+      } catch (err) {
+        $('login-error').textContent = err?.message || 'E-mail ou senha inválidos.';
+        $('login-error').style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Entrar na Loja';
+      }
+    });
+
+    $('btn-use-local-fallback').addEventListener('click', async () => {
+      closeModal('login-overlay');
+      state = await window.AlleStorage.loadLocalState();
+      updateSyncUI(false);
+      renderAll();
+      showToast('Rodando no modo local deste PC.');
+    });
+
+    $('btn-logout').addEventListener('click', async () => {
+      await window.AlleStorage.signOut();
+      updateSyncUI(false);
+      openModal('login-overlay');
+    });
+
+    $('btn-export-backup').addEventListener('click', () => {
+      window.AlleStorage.exportBackupFile(state);
+      showToast('Backup baixado!');
+    });
+
+    $('input-import-backup').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const imported = await window.AlleStorage.parseBackupFile(file);
+        state = imported;
+        await persist();
+        renderAll();
+        closeModal('modal-settings');
+        showToast('Backup restaurado com sucesso!');
+      } catch (err) {
+        showToast(err.message || 'Erro ao restaurar backup.');
+      } finally {
+        e.target.value = '';
+      }
+    });
+  }
+
+  function updateSyncUI(cloudLoggedIn) {
+    const badge = $('sync-status-badge');
+    if (cloudLoggedIn) {
+      badge.textContent = '☁️ Nuvem';
+      badge.className = 'badge badge-ok';
+      $('btn-sync-refresh').style.display = 'inline-flex';
+      $('btn-logout').style.display = 'inline-flex';
+    } else {
+      badge.textContent = 'Modo Local';
+      badge.className = 'badge badge-soft';
+      $('btn-sync-refresh').style.display = 'none';
+      $('btn-logout').style.display = 'none';
+    }
+  }
+
+  let eventsBound = false;
+
+  async function init() {
+    if (!eventsBound) {
+      bindEvents();
+      eventsBound = true;
+    }
+    try {
+      if (window.AlleStorage.isCloudReady()) {
+        const session = await window.AlleStorage.getSession();
+        if (!session) {
+          state = window.AlleStorage.createEmptyState();
+          updateSyncUI(false);
+          renderAll();
+          openModal('login-overlay');
+          return;
+        }
+        state = await window.AlleStorage.loadState();
+        updateSyncUI(true);
+      } else {
+        state = await window.AlleStorage.loadState();
+        updateSyncUI(false);
+      }
+    } catch (err) {
+      console.error('Erro ao carregar dados:', err);
+      state = await window.AlleStorage.loadLocalState();
+      updateSyncUI(false);
+    }
+    const params = new URLSearchParams(window.location.search);
+    const initialView = params.get('view');
+    if (initialView && ['home', 'stock', 'clients', 'sales', 'raffle'].includes(initialView)) {
+      switchView(initialView);
+    } else {
+      renderAll();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

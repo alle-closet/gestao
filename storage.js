@@ -1,0 +1,799 @@
+/**
+ * Camada de dados dual-mode da Alle Closet:
+ * - Modo Local: IndexedDB + fallback localStorage (funciona offline e via file:///)
+ * - Modo Nuvem: Supabase (Auth + Postgres + Storage + Edge Function IA)
+ */
+(function (global) {
+  const DB_NAME = 'alle_closet_db';
+  const DB_VERSION = 1;
+  const STORE_NAME = 'app_state';
+  const STATE_KEY = 'main';
+  const FALLBACK_KEY = 'alle_closet_fallback_state';
+  const CLOUD_CFG_KEY = 'alle_closet_cloud_cfg';
+
+  let sbClient = null;
+  let cachedCfgKey = '';
+
+  function todayDDMM() {
+    const now = new Date();
+    const d = String(now.getDate()).padStart(2, '0');
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    return `${d}/${m}`;
+  }
+
+  function getNewArrivalsProducts() {
+    const now = new Date().toISOString();
+    return [
+      {
+        id: 'prod_nov_1a',
+        name: 'Vestido Longo Gola Alta Cavado — Rosé',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Cintura assimétrica franzida.',
+        photo: './fotos/vestido-gola-alta-rose.jpeg',
+        variants: [
+          { id: 'v_nov_1a', color: 'Rosé', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_1b',
+        name: 'Vestido Longo Gola Alta Cavado — Verde Musgo',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Cintura assimétrica franzida.',
+        photo: './fotos/vestido-gola-alta-verde.jpeg',
+        variants: [
+          { id: 'v_nov_1b', color: 'Verde Musgo', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_2a',
+        name: 'Vestido Longo Manga Japonesa Drapeado — Vermelho',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Cintura drapeada com saia fluida.',
+        photo: './fotos/vestido-drapeado-vermelho.jpeg',
+        variants: [
+          { id: 'v_nov_2a', color: 'Vermelho', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_2b',
+        name: 'Vestido Longo Manga Japonesa Drapeado — Amarelo Manteiga',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Cintura drapeada com saia fluida.',
+        photo: './fotos/vestido-drapeado-amarelo.jpeg',
+        variants: [
+          { id: 'v_nov_2b', color: 'Amarelo Manteiga', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_3a',
+        name: 'Vestido Longo Cintura Marcada — Verde Menta',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Blusê leve com faixa estruturada na cintura.',
+        photo: './fotos/vestido-cintura-marcada-menta.jpeg',
+        variants: [
+          { id: 'v_nov_3a', color: 'Verde Menta', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_4a',
+        name: 'Vestido Longo Ombro a Ombro Manga Longa — Vinho',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Decote canoa/ombro a ombro com cintura assimétrica.',
+        photo: './fotos/vestido-ombro-a-ombro-vinho.jpeg',
+        variants: [
+          { id: 'v_nov_4a', color: 'Vinho / Marsala', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_5a',
+        name: 'Vestido Longo Decote Quadrado Alça Larga — Cereja',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Corpete estruturado com cintura em V.',
+        photo: './fotos/vestido-decote-quadrado-cereja.jpeg',
+        variants: [
+          { id: 'v_nov_5a', color: 'Cereja', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_5b',
+        name: 'Vestido Longo Decote Quadrado Alça Larga — Cinza Chumbo',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Corpete estruturado com cintura em V.',
+        photo: './fotos/vestido-decote-quadrado-cinza.jpeg',
+        variants: [
+          { id: 'v_nov_5b', color: 'Cinza Chumbo', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+      {
+        id: 'prod_nov_5c',
+        name: 'Vestido Longo Decote Quadrado Alça Larga — Amarelo Manteiga',
+        category: 'Vestidos',
+        price: 145,
+        cost: 0,
+        notes: 'Corpete estruturado com cintura em V.',
+        photo: './fotos/vestido-decote-quadrado-amarelo.jpeg',
+        variants: [
+          { id: 'v_nov_5c', color: 'Amarelo Manteiga', size: 'ÚNICO', qty: 1, photo: '' },
+        ],
+        createdAt: now,
+      },
+    ];
+  }
+
+  function createInitialState() {
+    const today = todayDDMM();
+    return {
+      version: 1,
+      catalogSeedVersion: 3,
+      isDemoData: true,
+      settings: {
+        storeName: 'Alle Closet',
+        birthdayMessage:
+          'Olá {nome}! Tudo bem? 💕 Hoje é um dia muito especial e a Alle Closet passa para te desejar um feliz aniversário cheio de saúde, alegrias e muito estilo! 🎂✨',
+        raffleTitle: 'Sorteio Alle Closet • 20/12/2026 às 16h',
+      },
+      products: getNewArrivalsProducts(),
+      clients: [
+        {
+          id: 'cli_demo_1',
+          name: 'Ana Paula Silva (Exemplo)',
+          phone: '(11) 99999-1111',
+          birthDate: `${today}/1994`,
+          instagram: '@anapaula',
+          notes: 'Gosta de vestidos midi tamanho M.',
+          inRaffle: true,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: 'cli_demo_2',
+          name: 'Mariana Costa (Exemplo)',
+          phone: '(11) 98888-2222',
+          birthDate: '20/12/1991',
+          instagram: '',
+          notes: 'Prefere alfaiataria em tons neutros.',
+          inRaffle: true,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      sales: [],
+      raffleEntries: [
+        {
+          id: 'raf_demo_1',
+          ticketNumber: 1,
+          clientId: 'cli_demo_1',
+          name: 'Ana Paula Silva (Exemplo)',
+          phone: '(11) 99999-1111',
+          birthDate: `${today}/1994`,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: 'raf_demo_2',
+          ticketNumber: 2,
+          clientId: 'cli_demo_2',
+          name: 'Mariana Costa (Exemplo)',
+          phone: '(11) 98888-2222',
+          birthDate: '20/12/1991',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      raffleWinner: null,
+    };
+  }
+
+  function createEmptyState() {
+    return {
+      version: 1,
+      catalogSeedVersion: 3,
+      isDemoData: false,
+      settings: {
+        storeName: 'Alle Closet',
+        birthdayMessage:
+          'Olá {nome}! Tudo bem? 💕 Hoje é um dia muito especial e a Alle Closet passa para te desejar um feliz aniversário cheio de saúde, alegrias e muito estilo! 🎂✨',
+        raffleTitle: 'Sorteio Alle Closet • 20/12/2026 às 16h',
+      },
+      products: [],
+      clients: [],
+      sales: [],
+      raffleEntries: [],
+      raffleWinner: null,
+    };
+  }
+
+  // ---------- Config Nuvem (Supabase) ----------
+  function getCloudConfig() {
+    const fileCfg = global.ALLE_CONFIG || {};
+    let savedCfg = {};
+    try {
+      const raw = localStorage.getItem(CLOUD_CFG_KEY);
+      if (raw) savedCfg = JSON.parse(raw);
+    } catch {
+      savedCfg = {};
+    }
+    return {
+      supabaseUrl: (fileCfg.supabaseUrl || savedCfg.supabaseUrl || '').trim(),
+      supabaseAnonKey: (fileCfg.supabaseAnonKey || savedCfg.supabaseAnonKey || '').trim(),
+      publicSiteUrl: (fileCfg.publicSiteUrl || savedCfg.publicSiteUrl || '').trim(),
+    };
+  }
+
+  function saveCloudConfig(cfg) {
+    localStorage.setItem(
+      CLOUD_CFG_KEY,
+      JSON.stringify({
+        supabaseUrl: (cfg.supabaseUrl || '').trim(),
+        supabaseAnonKey: (cfg.supabaseAnonKey || '').trim(),
+        publicSiteUrl: (cfg.publicSiteUrl || '').trim(),
+      })
+    );
+    sbClient = null;
+    cachedCfgKey = '';
+  }
+
+  function getSupabaseClient() {
+    const cfg = getCloudConfig();
+    if (!cfg.supabaseUrl || !cfg.supabaseAnonKey || !global.supabase?.createClient) {
+      return null;
+    }
+    const key = `${cfg.supabaseUrl}|${cfg.supabaseAnonKey}`;
+    if (!sbClient || cachedCfgKey !== key) {
+      sbClient = global.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+      cachedCfgKey = key;
+    }
+    return sbClient;
+  }
+
+  function isCloudConfigured() {
+    const cfg = getCloudConfig();
+    return Boolean(cfg.supabaseUrl && cfg.supabaseAnonKey);
+  }
+
+  function isCloudReady() {
+    return Boolean(getSupabaseClient());
+  }
+
+  async function getSession() {
+    const sb = getSupabaseClient();
+    if (!sb) return null;
+    const { data, error } = await sb.auth.getSession();
+    if (error) return null;
+    return data?.session || null;
+  }
+
+  async function signIn(email, password) {
+    const sb = getSupabaseClient();
+    if (!sb) throw new Error('Supabase não configurado.');
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    return data.session;
+  }
+
+  async function signOut() {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    await sb.auth.signOut();
+  }
+
+  // ---------- IndexedDB Local ----------
+  function openDatabase() {
+    return new Promise((resolve, reject) => {
+      if (!global.indexedDB) {
+        reject(new Error('IndexedDB indisponível'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        reject(new Error('Tempo esgotado ao abrir IndexedDB'));
+      }, 450);
+
+      try {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME);
+          }
+        };
+        req.onsuccess = () => {
+          clearTimeout(timer);
+          resolve(req.result);
+        };
+        req.onerror = () => {
+          clearTimeout(timer);
+          reject(req.error || new Error('Erro ao abrir IndexedDB'));
+        };
+        req.onblocked = () => {
+          clearTimeout(timer);
+          reject(new Error('IndexedDB bloqueado'));
+        };
+      } catch (err) {
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+  }
+
+  function readFallback() {
+    try {
+      const raw = localStorage.getItem(FALLBACK_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeFallback(state) {
+    try {
+      localStorage.setItem(FALLBACK_KEY, JSON.stringify(state));
+    } catch {
+      // Ignora caso exceda limite do localStorage
+    }
+  }
+
+  function migrateState(loaded) {
+    if (!loaded) return createInitialState();
+    const seedVer = loaded.catalogSeedVersion || 0;
+    const arrivals = getNewArrivalsProducts();
+    const arrivalMap = new Map(arrivals.map((p) => [p.id, p]));
+
+    if (seedVer < 2) {
+      if (loaded.isDemoData) {
+        loaded.products = arrivals;
+      } else {
+        const existingIds = new Set((loaded.products || []).map((p) => p.id));
+        const missing = arrivals.filter((p) => !existingIds.has(p.id));
+        loaded.products = [...missing, ...(loaded.products || [])];
+      }
+    }
+
+    if (seedVer < 3) {
+      loaded.products = (loaded.products || []).map((p) => {
+        const fresh = arrivalMap.get(p.id);
+        if (fresh && !(Number(p.price) > 0)) {
+          return { ...p, price: fresh.price, notes: fresh.notes };
+        }
+        return p;
+      });
+      loaded.catalogSeedVersion = 3;
+    }
+    return loaded;
+  }
+
+  async function loadLocalState() {
+    try {
+      const db = await openDatabase();
+      const result = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.get(STATE_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      if (result) return migrateState(result);
+      return migrateState(readFallback());
+    } catch {
+      return migrateState(readFallback());
+    }
+  }
+
+  async function saveLocalState(state) {
+    writeFallback(state);
+    try {
+      const db = await openDatabase();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.put(state, STATE_KEY);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    } catch {
+      // Fallback já salvo
+    }
+  }
+
+  // ---------- Mapeamento Postgres <-> App ----------
+  function mapProductFromRow(r) {
+    return {
+      id: r.id,
+      name: r.name,
+      category: r.category,
+      price: Number(r.price || 0),
+      cost: Number(r.cost || 0),
+      notes: r.notes || '',
+      photo: r.photo || '',
+      variants: Array.isArray(r.variants) ? r.variants : [],
+      createdAt: r.created_at,
+    };
+  }
+
+  function mapProductToRow(p) {
+    return {
+      id: p.id,
+      name: p.name,
+      category: p.category || 'Vestidos',
+      price: Number(p.price || 0),
+      cost: Number(p.cost || 0),
+      notes: p.notes || '',
+      photo: p.photo || '',
+      variants: p.variants || [],
+      created_at: p.createdAt || new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  function mapClientFromRow(r) {
+    return {
+      id: r.id,
+      name: r.name,
+      phone: r.phone,
+      birthDate: r.birth_date || '',
+      instagram: r.instagram || '',
+      notes: r.notes || '',
+      inRaffle: Boolean(r.in_raffle),
+      createdAt: r.created_at,
+    };
+  }
+
+  function mapClientToRow(c) {
+    return {
+      id: c.id,
+      name: c.name,
+      phone: c.phone,
+      birth_date: c.birthDate || '',
+      instagram: c.instagram || '',
+      notes: c.notes || '',
+      in_raffle: Boolean(c.inRaffle),
+      created_at: c.createdAt || new Date().toISOString(),
+    };
+  }
+
+  function mapSaleFromRow(r) {
+    return {
+      id: r.id,
+      productId: r.product_id,
+      variantId: r.variant_id,
+      productName: r.product_name,
+      variantLabel: r.variant_label,
+      qty: Number(r.qty || 1),
+      unitPrice: Number(r.unit_price || 0),
+      total: Number(r.total || 0),
+      clientId: r.client_id || '',
+      clientName: r.client_name || '',
+      payment: r.payment || 'Pix',
+      downPayment: Number(r.down_payment || 0),
+      downPaymentMethod: r.down_payment_method || '',
+      installments: Array.isArray(r.installments) ? r.installments : [],
+      saleNotes: r.sale_notes || '',
+      createdAt: r.created_at,
+    };
+  }
+
+  function mapSaleToRow(s) {
+    return {
+      id: s.id,
+      product_id: s.productId,
+      variant_id: s.variantId,
+      product_name: s.productName,
+      variant_label: s.variantLabel,
+      qty: Number(s.qty || 1),
+      unit_price: Number(s.unitPrice || 0),
+      total: Number(s.total || 0),
+      client_id: s.clientId || '',
+      client_name: s.clientName || '',
+      payment: s.payment || 'Pix',
+      down_payment: Number(s.downPayment || 0),
+      down_payment_method: s.downPaymentMethod || '',
+      installments: Array.isArray(s.installments) ? s.installments : [],
+      sale_notes: s.saleNotes || '',
+      created_at: s.createdAt || new Date().toISOString(),
+    };
+  }
+
+  function mapRaffleFromRow(r) {
+    return {
+      id: r.id,
+      ticketNumber: Number(r.ticket_number),
+      clientId: r.client_id || '',
+      name: r.name,
+      phone: r.phone,
+      birthDate: r.birth_date || '',
+      createdAt: r.created_at,
+    };
+  }
+
+  function mapRaffleToRow(r) {
+    return {
+      id: r.id,
+      ticket_number: Number(r.ticketNumber),
+      client_id: r.clientId || '',
+      name: r.name,
+      phone: r.phone,
+      birth_date: r.birthDate || '',
+      created_at: r.createdAt || new Date().toISOString(),
+    };
+  }
+
+  // ---------- Operações Unificadas (Local + Nuvem) ----------
+  async function loadState() {
+    const sb = getSupabaseClient();
+    if (!sb) return loadLocalState();
+
+    const session = await getSession();
+    if (!session) return createEmptyState();
+
+    const [setRes, prodRes, cliRes, saleRes, rafRes] = await Promise.all([
+      sb.from('store_settings').select('*').eq('id', 'main').maybeSingle(),
+      sb.from('products').select('*').order('created_at', { ascending: false }),
+      sb.from('clients').select('*').order('created_at', { ascending: false }),
+      sb.from('sales').select('*').order('created_at', { ascending: true }),
+      sb.from('raffle_entries').select('*').order('ticket_number', { ascending: true }),
+    ]);
+
+    if (prodRes.error) throw prodRes.error;
+    if (cliRes.error) throw cliRes.error;
+    if (saleRes.error) throw saleRes.error;
+    if (rafRes.error) throw rafRes.error;
+
+    const settingsRow = setRes.data;
+    return {
+      version: 1,
+      catalogSeedVersion: 3,
+      isDemoData: false,
+      settings: {
+        storeName: settingsRow?.store_name || 'Alle Closet',
+        birthdayMessage:
+          settingsRow?.birthday_message || createEmptyState().settings.birthdayMessage,
+        raffleTitle: settingsRow?.raffle_title || 'Sorteio Alle Closet • 20/12/2026 às 16h',
+      },
+      products: (prodRes.data || []).map(mapProductFromRow),
+      clients: (cliRes.data || []).map(mapClientFromRow),
+      sales: (saleRes.data || []).map(mapSaleFromRow),
+      raffleEntries: (rafRes.data || []).map(mapRaffleFromRow),
+      raffleWinner: settingsRow?.raffle_winner || null,
+    };
+  }
+
+  async function saveState(state) {
+    if (!isCloudReady()) {
+      await saveLocalState(state);
+    }
+  }
+
+  async function saveProduct(state, product) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('products').upsert(mapProductToRow(product));
+    if (error) throw error;
+  }
+
+  async function deleteProduct(state, productId) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('products').delete().eq('id', productId);
+    if (error) throw error;
+  }
+
+  async function saveClient(state, client) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('clients').upsert(mapClientToRow(client));
+    if (error) throw error;
+  }
+
+  async function deleteClient(state, clientId) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('clients').delete().eq('id', clientId);
+    if (error) throw error;
+  }
+
+  async function saveSale(state, sale, updatedProduct) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const ops = [sb.from('sales').upsert(mapSaleToRow(sale))];
+    if (updatedProduct) {
+      ops.push(sb.from('products').upsert(mapProductToRow(updatedProduct)));
+    }
+    const results = await Promise.all(ops);
+    for (const res of results) {
+      if (res.error) throw res.error;
+    }
+  }
+
+  async function deleteSale(state, saleId, updatedProduct) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('sales').delete().eq('id', saleId);
+    if (error) throw error;
+    if (updatedProduct) {
+      const prodRes = await sb.from('products').upsert(mapProductToRow(updatedProduct));
+      if (prodRes.error) throw prodRes.error;
+    }
+  }
+
+  async function saveRaffleEntry(state, entry) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('raffle_entries').upsert(mapRaffleToRow(entry));
+    if (error) throw error;
+  }
+
+  async function deleteRaffleEntry(state, entryId) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('raffle_entries').delete().eq('id', entryId);
+    if (error) throw error;
+  }
+
+  async function saveSettings(state) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { error } = await sb.from('store_settings').upsert({
+      id: 'main',
+      store_name: state.settings.storeName || 'Alle Closet',
+      birthday_message: state.settings.birthdayMessage || '',
+      raffle_title: state.settings.raffleTitle || '',
+      raffle_winner: state.raffleWinner || null,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) throw error;
+  }
+
+  async function uploadPhotoDataUrl(dataUrl, fileNamePrefix = 'peca') {
+    const sb = getSupabaseClient();
+    if (!sb || !dataUrl || !dataUrl.startsWith('data:image')) {
+      return dataUrl;
+    }
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const fileName = `${fileNamePrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.jpg`;
+    const { error } = await sb.storage
+      .from('product-photos')
+      .upload(fileName, blob, { contentType: 'image/jpeg', upsert: false });
+    if (error) throw error;
+    const { data } = sb.storage.from('product-photos').getPublicUrl(fileName);
+    return data.publicUrl;
+  }
+
+  async function pushLocalStateToCloud() {
+    const sb = getSupabaseClient();
+    if (!sb) throw new Error('Conecte ao Supabase primeiro.');
+    const local = await loadLocalState();
+    const realProducts = (local.products || []).filter((p) => !p.id.startsWith('prod_demo_'));
+    const realClients = (local.clients || []).filter((c) => !c.id.startsWith('cli_demo_'));
+    const realSales = local.sales || [];
+    const realRaffle = (local.raffleEntries || []).filter((r) => !r.id.startsWith('raf_demo_'));
+
+    if (realProducts.length) {
+      const { error } = await sb.from('products').upsert(realProducts.map(mapProductToRow));
+      if (error) throw error;
+    }
+    if (realClients.length) {
+      const { error } = await sb.from('clients').upsert(realClients.map(mapClientToRow));
+      if (error) throw error;
+    }
+    if (realSales.length) {
+      const { error } = await sb.from('sales').upsert(realSales.map(mapSaleToRow));
+      if (error) throw error;
+    }
+    if (realRaffle.length) {
+      const { error } = await sb.from('raffle_entries').upsert(realRaffle.map(mapRaffleToRow));
+      if (error) throw error;
+    }
+    await saveSettings(local);
+    return {
+      products: realProducts.length,
+      clients: realClients.length,
+      sales: realSales.length,
+      raffleEntries: realRaffle.length,
+    };
+  }
+
+  async function scanRafflePhoto(imageBase64) {
+    const sb = getSupabaseClient();
+    if (!sb) {
+      throw new Error('Conecte o sistema na nuvem (Supabase) para ativar a leitura por foto.');
+    }
+    const { data, error } = await sb.functions.invoke('scan-raffle-ticket', {
+      body: { imageBase64 },
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  function exportBackupFile(state) {
+    const payload = JSON.stringify(state, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `alle-closet-backup-${dateStr}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function parseBackupFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!parsed || !Array.isArray(parsed.products) || !Array.isArray(parsed.clients)) {
+            reject(new Error('Arquivo de backup inválido.'));
+            return;
+          }
+          resolve(parsed);
+        } catch {
+          reject(new Error('Não foi possível ler o arquivo JSON.'));
+        }
+      };
+      reader.onerror = () => reject(new Error('Falha ao ler arquivo.'));
+      reader.readAsText(file);
+    });
+  }
+
+  global.AlleStorage = {
+    createInitialState,
+    createEmptyState,
+    getCloudConfig,
+    saveCloudConfig,
+    isCloudConfigured,
+    isCloudReady,
+    getSupabaseClient,
+    getSession,
+    signIn,
+    signOut,
+    loadState,
+    loadLocalState,
+    saveState,
+    saveProduct,
+    deleteProduct,
+    saveClient,
+    deleteClient,
+    saveSale,
+    deleteSale,
+    saveRaffleEntry,
+    deleteRaffleEntry,
+    saveSettings,
+    uploadPhotoDataUrl,
+    pushLocalStateToCloud,
+    scanRafflePhoto,
+    exportBackupFile,
+    parseBackupFile,
+  };
+})(window);

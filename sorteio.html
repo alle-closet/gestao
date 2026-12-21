@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sorteio • Alle Closet Moda Feminina</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: linear-gradient(160deg, #D6BAB6 0%, #EAD8D5 55%, #F7EFEA 100%);
+      color: #241F1C;
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .card {
+      width: 100%;
+      max-width: 430px;
+      background: #FBF7F4;
+      border: 1.5px solid #B5914D;
+      border-radius: 20px;
+      box-shadow: 0 12px 34px rgba(58, 39, 24, 0.14);
+      overflow: hidden;
+    }
+    .hero {
+      background: linear-gradient(135deg, #D6BAB6 0%, #DFC6C2 100%);
+      padding: 22px 20px 18px;
+      text-align: center;
+      border-bottom: 1.5px solid #B5914D;
+    }
+    .hero img {
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid rgba(36, 31, 28, 0.2);
+      margin-bottom: 8px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-family: Georgia, serif;
+      font-style: italic;
+      font-size: 1.7rem;
+      color: #7D5B1E;
+    }
+    .hero .date {
+      margin-top: 4px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: #241F1C;
+    }
+    .hero .ig {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 0.82rem;
+      color: #725219;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .body {
+      padding: 20px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 13px;
+    }
+    label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: #5A4E47;
+    }
+    input {
+      width: 100%;
+      padding: 11px 12px;
+      border: 1px solid #D9C4BA;
+      border-radius: 10px;
+      font-size: 0.96rem;
+      font-family: inherit;
+      background: #FFFFFF;
+      color: #241F1C;
+      outline: none;
+    }
+    input:focus {
+      border-color: #8C6723;
+    }
+    .btn {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      padding: 13px;
+      font-size: 1rem;
+      font-weight: 700;
+      color: #ffffff;
+      background: linear-gradient(135deg, #9B742B 0%, #7B5A1D 100%);
+      cursor: pointer;
+      margin-top: 4px;
+    }
+    .btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+    .msg {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      text-align: center;
+      display: none;
+    }
+    .msg.ok {
+      display: block;
+      background: #E2F0E6;
+      color: #1F6037;
+      border: 1px solid #B7DEC2;
+    }
+    .msg.err {
+      display: block;
+      background: #FADEDE;
+      color: #962929;
+      border: 1px solid #F0BABA;
+    }
+    .ticket-num {
+      font-family: Georgia, serif;
+      font-size: 2rem;
+      font-weight: 700;
+      color: #7D5B1E;
+      margin: 6px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="hero">
+      <img src="./logo.jpeg" alt="Alle Closet" onerror="this.style.display='none'" />
+      <h1>Sorteio Alle Closet</h1>
+      <div class="date">20 de Dezembro de 2026 • às 16h</div>
+      <a class="ig" href="https://www.instagram.com/alle._closet/" target="_blank" rel="noopener">@alle._closet</a>
+    </div>
+
+    <div class="body">
+      <form id="raffle-public-form">
+        <div class="field">
+          <label>Nome completo *</label>
+          <input type="text" id="pub-name" required placeholder="Digite seu nome completo" />
+        </div>
+        <div class="field">
+          <label>WhatsApp / Telefone *</label>
+          <input type="tel" id="pub-phone" required placeholder="(11) 99999-9999" />
+        </div>
+        <div class="field">
+          <label>Data de nascimento (aniversário)</label>
+          <input type="text" id="pub-birth" maxlength="10" placeholder="DD/MM/AAAA" />
+        </div>
+        <div class="field">
+          <label>Seu Instagram <small>(opcional)</small></label>
+          <input type="text" id="pub-insta" placeholder="@seuinstagram" />
+        </div>
+        <button type="submit" class="btn" id="btn-submit">Participar do Sorteio ✨</button>
+      </form>
+
+      <div id="pub-msg" class="msg"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script>
+    const birthInput = document.getElementById('pub-birth');
+    birthInput.addEventListener('input', () => {
+      let v = birthInput.value.replace(/\D/g, '').slice(0, 8);
+      if (v.length >= 5) v = `${v.slice(0, 2)}/${v.slice(2, 4)}/${v.slice(4)}`;
+      else if (v.length >= 3) v = `${v.slice(0, 2)}/${v.slice(2)}`;
+      birthInput.value = v;
+    });
+
+    function getParamsConfig() {
+      const p = new URLSearchParams(window.location.search);
+      const cfg = window.ALLE_CONFIG || {};
+      let localCfg = {};
+      try {
+        localCfg = JSON.parse(localStorage.getItem('alle_closet_cloud_cfg') || '{}');
+      } catch {}
+      return {
+        url: p.get('u') || cfg.supabaseUrl || localCfg.supabaseUrl || '',
+        key: p.get('k') || cfg.supabaseAnonKey || localCfg.supabaseAnonKey || '',
+      };
+    }
+
+    document.getElementById('raffle-public-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('pub-msg');
+      const btn = document.getElementById('btn-submit');
+      const { url, key } = getParamsConfig();
+
+      if (!url || !key || !window.supabase?.createClient) {
+        msg.className = 'msg err';
+        msg.textContent = 'Este link ainda precisa estar conectado ao sistema online da loja.';
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Registrando cupom...';
+      msg.className = 'msg';
+
+      try {
+        const sb = window.supabase.createClient(url, key);
+        const name = document.getElementById('pub-name').value.trim();
+        const phone = document.getElementById('pub-phone').value.trim();
+        const birth = document.getElementById('pub-birth').value.trim();
+        const insta = document.getElementById('pub-insta').value.trim();
+
+        const { data, error } = await sb.rpc('submit_raffle_coupon', {
+          p_name: name,
+          p_phone: phone,
+          p_birth_date: birth,
+          p_instagram: insta,
+        });
+        if (error) throw error;
+
+        const num = String(data?.ticketNumber || 1).padStart(3, '0');
+        document.getElementById('raffle-public-form').style.display = 'none';
+        msg.className = 'msg ok';
+        msg.innerHTML = `
+          <div><strong>${data?.alreadyRegistered ? 'Você já estava participando!' : 'Participação confirmada! 🎉'}</strong></div>
+          <div class="ticket-num">Cupom #${num}</div>
+          <div>Sorteio dia <strong>20/12/2026 às 16h</strong>.<br/>Boa sorte e siga <strong>@alle._closet</strong>! 💕</div>
+        `;
+      } catch (err) {
+        msg.className = 'msg err';
+        msg.textContent = err?.message || 'Não foi possível registrar. Tente novamente.';
+        btn.disabled = false;
+        btn.textContent = 'Participar do Sorteio ✨';
+      }
+    });
+  </script>
+</body>
+</html>

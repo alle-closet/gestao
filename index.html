@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alle Closet • Gestão da Loja</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="./logo.jpeg" alt="Alle Closet" onerror="this.style.display='none'" />
+      <div class="brand-text">
+        <h1>Alle Closet</h1>
+        <span>Moda Feminina • Gestão</span>
+      </div>
+    </div>
+
+    <nav class="desktop-nav" aria-label="Menu principal">
+      <button class="nav-btn active" data-view="home">🏠 Início</button>
+      <button class="nav-btn" data-view="stock">👗 Estoque</button>
+      <button class="nav-btn" data-view="clients">👩 Clientes</button>
+      <button class="nav-btn" data-view="sales">🛍️ Vendas</button>
+      <button class="nav-btn" data-view="raffle">🎟️ Sorteio</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <span id="sync-status-badge" class="badge badge-soft" title="Modo atual">Modo Local</span>
+      <button class="btn btn-soft btn-sm" id="btn-sync-refresh" style="display:none;" title="Atualizar dados da nuvem">🔄</button>
+      <a href="https://www.instagram.com/alle._closet/" target="_blank" rel="noopener" class="btn btn-soft btn-sm" title="Abrir Instagram da loja">@alle._closet</a>
+      <button class="btn btn-soft btn-sm" id="btn-open-settings" title="Configurações, Nuvem e Backup">⚙️ Nuvem / Backup</button>
+      <button class="btn btn-soft btn-sm" id="btn-logout" style="display:none;" title="Sair da conta">Sair</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="demo-banner" class="demo-banner" style="display: none;">
+      <span>✨ <strong>Modo demonstração:</strong> incluímos algumas peças e clientes de exemplo para você testar. Quando quiser começar com seus dados reais, limpe com 1 clique.</span>
+      <button class="btn btn-soft btn-sm" id="btn-clear-demo">Limpar exemplos</button>
+    </div>
+
+    <!-- INÍCIO -->
+    <section id="view-home" class="view active">
+      <div class="section-header">
+        <div>
+          <h2>Painel da Loja</h2>
+          <p>Consulta rápida de estoque, aniversariantes e vendas do dia.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-home-new-sale">+ Registrar Venda</button>
+      </div>
+
+      <div class="kpi-grid" id="home-kpis"></div>
+
+      <div class="home-grid">
+        <div class="card">
+          <h3 class="card-title">
+            <span>🎂 Aniversariantes</span>
+            <button class="btn btn-soft btn-sm" data-go-view="clients">Ver todas</button>
+          </h3>
+          <div id="home-birthdays"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">⚡ Ações Rápidas</h3>
+          <div class="quick-actions">
+            <button class="quick-btn" data-go-view="stock">
+              <strong>🔍 Consultar Peça</strong>
+              <span>Ver tamanho, cor e preço</span>
+            </button>
+            <button class="quick-btn" id="btn-quick-add-product">
+              <strong>👗 Cadastrar Peça</strong>
+              <span>Adicionar com grade P/M/G</span>
+            </button>
+            <button class="quick-btn" id="btn-quick-add-client">
+              <strong>👩 Nova Cliente</strong>
+              <span>Salvar contato e aniversário</span>
+            </button>
+            <button class="quick-btn" data-go-view="raffle">
+              <strong>🎟️ Lançar Fichinha</strong>
+              <span>Sorteio 20/12/2026 às 16h</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="home-receivables-card" style="margin-top: 16px; display: none;">
+        <h3 class="card-title">
+          <span>💳 Parcelas a Receber (Crediário)</span>
+          <button class="btn btn-soft btn-sm" data-go-view="sales">Ver em vendas</button>
+        </h3>
+        <div id="home-receivables"></div>
+      </div>
+
+      <div class="card" style="margin-top: 16px;">
+        <h3 class="card-title">
+          <span>⚠️ Atenção ao Estoque (últimas unidades ou esgotadas)</span>
+          <button class="btn btn-soft btn-sm" data-go-view="stock">Abrir estoque</button>
+        </h3>
+        <div id="home-low-stock"></div>
+      </div>
+    </section>
+
+    <!-- ESTOQUE -->
+    <section id="view-stock" class="view">
+      <div class="section-header">
+        <div>
+          <h2>Estoque &amp; Catálogo</h2>
+          <p>Busque rapidamente por nome, cor ou tamanho quando uma cliente perguntar.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-new-product">+ Nova Peça</button>
+      </div>
+
+      <div class="filters-bar">
+        <div class="search-box">
+          <input type="search" id="stock-search" class="input" placeholder="Buscar peça, cor, observação... (ex: vestido, preto)" />
+        </div>
+        <div class="filter-select">
+          <select id="stock-filter-cat" class="select">
+            <option value="">Todas categorias</option>
+          </select>
+        </div>
+        <div class="filter-select">
+          <select id="stock-filter-size" class="select">
+            <option value="">Todos tamanhos</option>
+          </select>
+        </div>
+        <div class="filter-select">
+          <select id="stock-filter-avail" class="select">
+            <option value="all">Todas peças</option>
+            <option value="available">Só disponíveis</option>
+            <option value="noprice">Pendente de preço</option>
+            <option value="low">Estoque baixo (≤ 2)</option>
+            <option value="empty">Esgotadas (0)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="products-grid" class="products-grid"></div>
+    </section>
+
+    <!-- CLIENTES -->
+    <section id="view-clients" class="view">
+      <div class="section-header">
+        <div>
+          <h2>Clientes &amp; Aniversariantes</h2>
+          <p>Cadastre clientes, acompanhe aniversários e envie parabéns no WhatsApp.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-new-client">+ Nova Cliente</button>
+      </div>
+
+      <div class="filters-bar">
+        <div class="search-box">
+          <input type="search" id="client-search" class="input" placeholder="Buscar cliente por nome, WhatsApp ou @instagram..." />
+        </div>
+      </div>
+
+      <div class="tabs" id="client-tabs">
+        <button class="tab-btn active" data-client-tab="all">Todas</button>
+        <button class="tab-btn" data-client-tab="today">🎂 Hoje</button>
+        <button class="tab-btn" data-client-tab="month">📅 Aniversariantes do Mês</button>
+      </div>
+
+      <div id="clients-list" class="list-stack"></div>
+    </section>
+
+    <!-- VENDAS -->
+    <section id="view-sales" class="view">
+      <div class="section-header">
+        <div>
+          <h2>Vendas</h2>
+          <p>Ao registrar uma venda, a peça é descontada automaticamente do estoque.</p>
+        </div>
+        <button class="btn btn-primary" id="btn-new-sale">+ Nova Venda</button>
+      </div>
+
+      <div class="kpi-grid" id="sales-kpis"></div>
+
+      <div class="tabs" id="sales-tabs">
+        <button class="tab-btn active" data-sales-tab="all">Todas</button>
+        <button class="tab-btn" data-sales-tab="pending">⏳ A Receber</button>
+        <button class="tab-btn" data-sales-tab="paid">✅ Quitadas</button>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Histórico de Vendas</h3>
+        <div id="sales-list" class="list-stack"></div>
+      </div>
+    </section>
+
+    <!-- SORTEIO -->
+    <section id="view-raffle" class="view">
+      <div class="section-header">
+        <div>
+          <h2>Sorteio • 20/12/2026 às 16h</h2>
+          <p>Lance os dados das fichinhas aqui: cada ficha gera um cupom e salva a cliente automaticamente.</p>
+        </div>
+      </div>
+
+      <div class="raffle-hero">
+        <div>
+          <strong style="font-size: 1.05rem;">🎟️ Cupons participantes: <span id="raffle-count">0</span></strong>
+          <div class="row-meta">Ao cadastrar uma fichinha, o contato e aniversário já ficam salvos para futuras campanhas.</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-soft" id="btn-open-qr">📱 QR Code Balcão</button>
+          <button class="btn btn-soft" id="btn-new-raffle-entry">+ Lançar Fichinha</button>
+          <button class="btn btn-primary" id="btn-draw-winner">🎉 Sortear Ganhadora</button>
+        </div>
+      </div>
+
+      <div id="raffle-winner-area"></div>
+
+      <div class="card">
+        <h3 class="card-title">Fichinhas Cadastradas</h3>
+        <div id="raffle-list" class="list-stack"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="mobile-nav" aria-label="Menu móvel">
+    <button class="nav-btn active" data-view="home"><span class="ico">🏠</span>Início</button>
+    <button class="nav-btn" data-view="stock"><span class="ico">👗</span>Estoque</button>
+    <button class="nav-btn" data-view="clients"><span class="ico">👩</span>Clientes</button>
+    <button class="nav-btn" data-view="sales"><span class="ico">🛍️</span>Vendas</button>
+    <button class="nav-btn" data-view="raffle"><span class="ico">🎟️</span>Sorteio</button>
+  </nav>
+
+  <!-- MODAL: PEÇA -->
+  <div class="modal-backdrop" id="modal-product">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-product-title">Nova Peça</h3>
+        <button class="btn btn-soft btn-sm" data-close-modal="modal-product">✕</button>
+      </div>
+      <form id="form-product" class="modal-body">
+        <input type="hidden" id="prod-id" />
+        <div class="form-grid">
+          <div class="form-group full">
+            <label>Nome da peça *</label>
+            <input type="text" id="prod-name" class="input" required placeholder="Ex: Vestido Midi Floral" />
+          </div>
+          <div class="form-group">
+            <label>Categoria</label>
+            <select id="prod-category" class="select">
+              <option value="Vestidos">Vestidos</option>
+              <option value="Blusas">Blusas</option>
+              <option value="Calças">Calças</option>
+              <option value="Conjuntos">Conjuntos</option>
+              <option value="Saias">Saias</option>
+              <option value="Shorts">Shorts</option>
+              <option value="Macacões">Macacões</option>
+              <option value="Acessórios">Acessórios</option>
+              <option value="Outros">Outros</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Preço de venda (R$) <small>(opcional agora)</small></label>
+            <input type="number" step="0.01" min="0" id="prod-price" class="input" placeholder="Ex: 149.90 (ou deixe vazio)" />
+          </div>
+          <div class="form-group">
+            <label>Custo (R$) <small>(opcional)</small></label>
+            <input type="number" step="0.01" min="0" id="prod-cost" class="input" placeholder="70.00" />
+          </div>
+          <div class="form-group">
+            <label>Foto da peça <small>(opcional)</small></label>
+            <input type="file" id="prod-photo-file" accept="image/*" class="input" />
+          </div>
+          <div class="form-group full" id="prod-photo-preview-wrap" style="display:none;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <img id="prod-photo-preview" alt="Prévia" style="width:60px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />
+              <button type="button" class="btn btn-danger btn-sm" id="btn-remove-photo">Remover foto</button>
+            </div>
+          </div>
+          <div class="form-group full">
+            <label>Observações <small>(tecido, modelagem, etc.)</small></label>
+            <input type="text" id="prod-notes" class="input" placeholder="Ex: Tecido viscolinho, veste super bem" />
+          </div>
+        </div>
+
+        <div style="border-top:1px solid var(--border); padding-top:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:0.9rem;">Grade de Cor, Tamanho e Quantidade</strong>
+            <button type="button" class="btn btn-soft btn-sm" id="btn-add-variant-row">+ Adicionar variação</button>
+          </div>
+          <div id="variant-builder-list" class="list-stack" style="gap:8px;"></div>
+        </div>
+      </form>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-soft" data-close-modal="modal-product">Cancelar</button>
+        <button type="submit" form="form-product" class="btn btn-primary">Salvar Peça</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CLIENTE -->
+  <div class="modal-backdrop" id="modal-client">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-client-title">Nova Cliente</h3>
+        <button class="btn btn-soft btn-sm" data-close-modal="modal-client">✕</button>
+      </div>
+      <form id="form-client" class="modal-body">
+        <input type="hidden" id="cli-id" />
+        <div id="raffle-scan-box" class="scan-box" style="display:none;">
+          <div>
+            <strong style="font-size:0.86rem;">📷 Preencher fichinha pela foto (IA)</strong>
+            <div class="row-meta">Tire foto da fichinha preenchida à mão para tentar ler Nome, WhatsApp e Nascimento.</div>
+          </div>
+          <label class="btn btn-soft btn-sm" style="cursor:pointer;white-space:nowrap;">
+            📷 Ler foto
+            <input type="file" id="cli-scan-photo" accept="image/*" capture="environment" style="display:none;" />
+          </label>
+        </div>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label>Nome completo *</label>
+            <input type="text" id="cli-name" class="input" required placeholder="Nome da cliente" />
+          </div>
+          <div class="form-group">
+            <label>WhatsApp / Telefone *</label>
+            <input type="tel" id="cli-phone" class="input" required placeholder="(11) 99999-9999" />
+          </div>
+          <div class="form-group">
+            <label>Data de nascimento <small>(DD/MM/AAAA)</small></label>
+            <input type="text" id="cli-birth" class="input" maxlength="10" placeholder="20/12/1995" />
+          </div>
+          <div class="form-group">
+            <label>Instagram <small>(opcional)</small></label>
+            <input type="text" id="cli-insta" class="input" placeholder="@cliente" />
+          </div>
+          <div class="form-group">
+            <label>Observações <small>(tamanho preferido, estilo)</small></label>
+            <input type="text" id="cli-notes" class="input" placeholder="Ex: Veste M, gosta de vestidos" />
+          </div>
+          <div class="form-group full">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--ink);">
+              <input type="checkbox" id="cli-in-raffle" />
+              Incluir também no Sorteio (20/12/2026 às 16h)
+            </label>
+          </div>
+        </div>
+      </form>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-soft" data-close-modal="modal-client">Cancelar</button>
+        <button type="submit" form="form-client" class="btn btn-primary">Salvar Cliente</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: NOVA VENDA -->
+  <div class="modal-backdrop" id="modal-sale">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Registrar Venda</h3>
+        <button class="btn btn-soft btn-sm" data-close-modal="modal-sale">✕</button>
+      </div>
+      <form id="form-sale" class="modal-body">
+        <div class="form-grid">
+          <div class="form-group full">
+            <label>Peça vendida *</label>
+            <select id="sale-product" class="select" required></select>
+          </div>
+          <div class="form-group full">
+            <label>Cor e Tamanho *</label>
+            <select id="sale-variant" class="select" required></select>
+          </div>
+          <div class="form-group">
+            <label>Quantidade *</label>
+            <input type="number" id="sale-qty" class="input" min="1" value="1" required />
+          </div>
+          <div class="form-group">
+            <label>Valor unitário (R$) *</label>
+            <input type="number" id="sale-price" class="input" step="0.01" min="0" required />
+          </div>
+          <div class="form-group">
+            <label>Cliente <small>(opcional)</small></label>
+            <select id="sale-client" class="select"></select>
+          </div>
+          <div class="form-group">
+            <label>Forma de pagamento</label>
+            <select id="sale-payment" class="select">
+              <option value="Pix">Pix</option>
+              <option value="Cartão de Crédito">Cartão de Crédito</option>
+              <option value="Cartão de Débito">Cartão de Débito</option>
+              <option value="Dinheiro">Dinheiro</option>
+              <option value="Link de Pagamento">Link de Pagamento</option>
+              <option value="Parcelado na Loja">Parcelado na Loja (Crediário)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="sale-installment-box" class="installment-box" style="display:none;">
+          <div class="row-meta" style="color:var(--accent);font-weight:700;">
+            💳 Parcelamento para cliente especial (edite datas ou valores se precisar)
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Entrada (R$) <small>(0 = sem entrada)</small></label>
+              <input type="number" id="sale-down-payment" class="input" step="0.01" min="0" value="0" />
+            </div>
+            <div class="form-group">
+              <label>Forma da entrada</label>
+              <select id="sale-down-method" class="select">
+                <option value="Pix">Pix</option>
+                <option value="Dinheiro">Dinheiro</option>
+                <option value="Cartão de Débito">Cartão de Débito</option>
+                <option value="Cartão de Crédito">Cartão de Crédito</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Qtd. de parcelas *</label>
+              <input type="number" id="sale-installment-count" class="input" min="1" max="12" value="2" />
+            </div>
+            <div class="form-group">
+              <label>1ª previsão de pagamento *</label>
+              <input type="date" id="sale-first-due" class="input" />
+            </div>
+            <div class="form-group full">
+              <label>Observação do combinado <small>(opcional)</small></label>
+              <input type="text" id="sale-notes" class="input" placeholder="Ex: Paga todo dia 10 via Pix" />
+            </div>
+          </div>
+          <div id="sale-installments-preview" class="list-stack" style="gap:6px;"></div>
+        </div>
+
+        <div id="sale-total-preview" style="background:var(--surface-soft);padding:10px 12px;border-radius:10px;font-weight:700;text-align:right;">
+          Total: R$ 0,00
+        </div>
+      </form>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-soft" data-close-modal="modal-sale">Cancelar</button>
+        <button type="submit" form="form-sale" class="btn btn-primary">Confirmar Venda</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFIGURAÇÕES, NUVEM E BACKUP -->
+  <div class="modal-backdrop" id="modal-settings">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Configurações, Nuvem &amp; Backup</h3>
+        <button class="btn btn-soft btn-sm" data-close-modal="modal-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Mensagem padrão de Feliz Aniversário (use <code>{nome}</code> para o primeiro nome)</label>
+          <textarea id="set-bday-msg" rows="3" class="textarea"></textarea>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-save-settings">Salvar Mensagem</button>
+
+        <hr style="border:none;border-top:1px solid var(--border);width:100%;margin:4px 0;" />
+
+        <div>
+          <strong style="font-size:0.95rem;">☁️ Conexão na Nuvem (PC + Celular sincronizados)</strong>
+          <p class="row-meta" style="margin:4px 0 8px;">
+            Cole os dados do seu projeto gratuito do <strong>Supabase</strong> (veja o guia <code>COMO_COLOCAR_NO_AR.md</code>):
+          </p>
+          <div class="form-grid">
+            <div class="form-group full">
+              <label>Supabase Project URL</label>
+              <input type="url" id="cfg-sb-url" class="input" placeholder="https://xxxxx.supabase.co" />
+            </div>
+            <div class="form-group full">
+              <label>Supabase Anon / Publishable Key</label>
+              <input type="text" id="cfg-sb-key" class="input" placeholder="eyJ..." />
+            </div>
+            <div class="form-group full">
+              <label>Link do site publicado <small>(para gerar o QR Code do sorteio)</small></label>
+              <input type="url" id="cfg-site-url" class="input" placeholder="https://luizrodriguesueap-create.github.io/alle-closet-painel" />
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-cloud-cfg">Salvar e Conectar</button>
+            <button type="button" class="btn btn-soft btn-sm" id="btn-push-local-cloud">⬆️ Enviar dados deste PC para a Nuvem</button>
+          </div>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--border);width:100%;margin:4px 0;" />
+
+        <div>
+          <strong style="font-size:0.92rem;">Backup Manual em Arquivo</strong>
+          <p class="row-meta" style="margin:4px 0 10px;">
+            Baixe uma cópia de segurança de todas as peças, clientes, vendas e cupons.
+          </p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-soft" id="btn-export-backup">⬇️ Exportar Backup (.json)</button>
+            <label class="btn btn-soft" style="cursor:pointer;">
+              ⬆️ Restaurar Backup
+              <input type="file" id="input-import-backup" accept=".json" style="display:none;" />
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-soft" data-close-modal="modal-settings">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: QR CODE DO SORTEIO PARA BALCÃO -->
+  <div class="modal-backdrop" id="modal-qrcode">
+    <div class="modal" style="max-width:430px;">
+      <div class="modal-head">
+        <h3>QR Code do Sorteio • Balcão</h3>
+        <button class="btn btn-soft btn-sm" data-close-modal="modal-qrcode">✕</button>
+      </div>
+      <div class="modal-body" style="align-items:center;text-align:center;">
+        <div id="qr-print-area" style="background:#FBF7F4;border:1.5px solid #B5914D;border-radius:16px;padding:18px;width:100%;">
+          <div style="font-family:Georgia,serif;font-style:italic;font-size:1.35rem;color:#8C6723;font-weight:700;">Sorteio Alle Closet</div>
+          <div class="row-meta" style="font-weight:700;margin:2px 0 12px;">20/12/2026 às 16h • @alle._closet</div>
+          <div id="qr-canvas-box" style="display:inline-flex;padding:10px;background:#ffffff;border-radius:12px;border:1px solid var(--border);"></div>
+          <div class="row-meta" style="margin-top:10px;">Aponte a câmera do celular para preencher seus dados e participar!</div>
+        </div>
+        <div style="width:100%;display:flex;gap:8px;">
+          <input type="text" id="qr-link-input" class="input" readonly />
+          <button type="button" class="btn btn-soft btn-sm" id="btn-copy-qr-link">Copiar</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-soft" data-close-modal="modal-qrcode">Fechar</button>
+        <button type="button" class="btn btn-primary" onclick="window.print()">🖨️ Imprimir Plaquinha</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOGIN OVERLAY (QUANDO CONECTADO NA NUVEM) -->
+  <div class="modal-backdrop" id="login-overlay" style="z-index:150;background:rgba(42,31,28,0.65);">
+    <div class="modal" style="max-width:400px;">
+      <div class="modal-head" style="justify-content:center;text-align:center;">
+        <h3>Entrar • Alle Closet</h3>
+      </div>
+      <form id="form-login" class="modal-body">
+        <p class="row-meta" style="margin:0;text-align:center;">Acesse com seu e-mail e senha cadastrados no sistema da loja.</p>
+        <div class="form-group">
+          <label>E-mail</label>
+          <input type="email" id="login-email" class="input" required placeholder="seuemail@exemplo.com" />
+        </div>
+        <div class="form-group">
+          <label>Senha</label>
+          <input type="password" id="login-pass" class="input" required placeholder="Sua senha" />
+        </div>
+        <div id="login-error" class="row-meta" style="color:var(--err-text);display:none;"></div>
+        <button type="submit" class="btn btn-primary" id="btn-login-submit">Entrar na Loja</button>
+        <button type="button" class="btn btn-soft btn-sm" id="btn-use-local-fallback">Usar modo local offline neste PC</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ZOOM DA FOTO -->
+  <div class="modal-backdrop" id="modal-photo">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-head">
+        <h3 id="modal-photo-title">Foto da Peça</h3>
+        <button class="btn btn-soft btn-sm" data-close-modal="modal-photo">✕</button>
+      </div>
+      <div class="modal-body" style="align-items:center;text-align:center;">
+        <img id="modal-photo-img" alt="Foto da peça" style="max-width:100%;max-height:65vh;border-radius:12px;object-fit:contain;background:#f7f2f0;" />
+        <div id="modal-photo-caption" class="row-meta"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="./config.js"></script>
+  <script src="./storage.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
