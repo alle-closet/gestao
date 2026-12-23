@@ -662,6 +662,7 @@
               Recebido: <strong>${formatMoney(fin.received)}</strong> de <strong>${formatMoney(s.total)}</strong>
               ${s.saleNotes ? ` • Obs.: ${escapeHtml(s.saleNotes)}` : ''}
             </div>
+            ${s.installments.filter(i=>!i.paid).length>1 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;"><input type="date" class="input" id="merge-date-${s.id}" style="max-width:180px;"/><button class="btn btn-soft btn-sm" data-merge-inst="${s.id}">Juntar em 1 parcela</button></div>` : ''}
             ${s.installments
               .map((inst) => {
                 const isOverdue = !inst.paid && inst.dueDate && inst.dueDate < todayStr;
@@ -1388,6 +1389,19 @@
         return;
       }
 
+      const mergeInst = e.target.closest('[data-merge-inst]');
+      if (mergeInst) {
+        const sale = state.sales.find((s) => s.id === mergeInst.dataset.mergeInst);
+        const dateEl = document.getElementById('merge-date-' + mergeInst.dataset.mergeInst);
+        if (!sale || !dateEl?.value) { showToast('Escolha a data da parcela única.'); return; }
+        const open = sale.installments.filter(i=>!i.paid);
+        const amount = Math.round(open.reduce((a,i)=>a+Number(i.amount||0),0)*100)/100;
+        const paid = sale.installments.filter(i=>i.paid);
+        sale.installments = [...paid, {number: paid.length+1, dueDate: dateEl.value, amount, paid:false, paidAt:''}];
+        try { await window.AlleStorage.saveSale(state, sale, null); renderAll(); showToast('Parcelas juntadas em 1 só!'); }
+        catch(err){ showToast(err.message||'Erro ao juntar parcelas.'); }
+        return;
+      }
       const editInstDate = e.target.closest('[data-edit-inst-date]');
       if (editInstDate) {
         const sale = state.sales.find((s) => s.id === editInstDate.dataset.saleId);
