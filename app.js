@@ -237,6 +237,14 @@
   }
 
   // ---------- Render: Início ----------
+
+  function raffleConfig() {
+    try { const c = JSON.parse(state.settings?.raffleTitle || ''); if (c && typeof c === 'object') return {active:!!c.active,start:c.start||'',end:c.end||'',draw:c.draw||''}; } catch {}
+    return {active:false,start:'',end:'',draw:''};
+  }
+  function rafflePeriodLabel(c=raffleConfig()){ const f=d=>d?d.split('-').reverse().join('/') : ''; return c.active ? `Compras de ${f(c.start)} a ${f(c.end)}${c.draw?` • Sorteio ${f(c.draw)}`:''}` : 'Sem sorteio ativo'; }
+  function inRafflePeriod(date=new Date(),c=raffleConfig()){ if(!c.active||!c.start||!c.end) return false; const d=toLocalISODate(date); return d>=c.start && d<=c.end; }
+  function currentRaffleEntries(){ const c=raffleConfig(); if(!c.active) return []; return state.raffleEntries.filter(r=>{const d=toLocalISODate(new Date(r.createdAt)); return d>=c.start && d<=c.end;}); }
   function renderHome() {
     $('demo-banner').style.display = state.isDemoData ? 'flex' : 'none';
 
@@ -269,7 +277,7 @@
       <div class="kpi-card">
         <div class="kpi-label">Vendas Hoje</div>
         <div class="kpi-value">${formatMoney(salesToday)}</div>
-        <div class="kpi-sub">${state.raffleEntries.length} cupons no sorteio</div>
+        <div class="kpi-sub">${raffleConfig().active ? currentRaffleEntries().length + ' cupons no sorteio atual' : 'Sem sorteio ativo'}</div>
       </div>
     `;
 
@@ -708,7 +716,14 @@
 
   // ---------- Render: Sorteio ----------
   function renderRaffle() {
-    $('raffle-count').textContent = state.raffleEntries.length;
+    const rc = raffleConfig(); const current = currentRaffleEntries();
+    $('raffle-count').textContent = current.length;
+    $('raffle-active').checked = rc.active; $('raffle-start').value = rc.start; $('raffle-end').value = rc.end; $('raffle-draw').value = rc.draw;
+    $('raffle-title').textContent = rc.active ? 'Sorteio ativo' : 'Sorteio desativado';
+    $('raffle-subtitle').textContent = rafflePeriodLabel(rc) + '. Só participa quem comprar no período. Cupons antigos não participam.';
+    const ql=$('quick-raffle-label'); if(ql) ql.textContent = rafflePeriodLabel(rc);
+    $('btn-new-raffle-entry').disabled = !inRafflePeriod();
+    $('btn-draw-winner').disabled = !rc.active || current.length===0;
 
     if (state.raffleWinner) {
       const w = state.raffleWinner;
@@ -727,13 +742,13 @@
       $('raffle-winner-area').innerHTML = '';
     }
 
-    if (state.raffleEntries.length === 0) {
+    if (current.length === 0) {
       $('raffle-list').innerHTML =
-        '<div class="empty-state">Nenhuma fichinha lançada ainda. Clique em <strong>+ Lançar Fichinha</strong> para cadastrar.</div>';
+        '<div class="empty-state">' + (rc.active ? 'Nenhum cupom do sorteio atual ainda.' : 'Sorteio desativado. Ligue acima e defina o período para começar.') + '</div>';
       return;
     }
 
-    $('raffle-list').innerHTML = [...state.raffleEntries]
+    $('raffle-list').innerHTML = [...current]
       .reverse()
       .map(
         (r) => `
@@ -865,7 +880,8 @@
 
   // ---------- Modal: Cliente & Sorteio ----------
   function addRaffleEntryForClient(client) {
-    const exists = state.raffleEntries.some(
+    if (!inRafflePeriod()) return null;
+    const exists = currentRaffleEntries().some(
       (r) => r.clientId === client.id || (normalizePhoneBR(r.phone) && normalizePhoneBR(r.phone) === normalizePhoneBR(client.phone))
     );
     if (exists) return null;
@@ -898,14 +914,15 @@
     $('cli-birth').value = client ? client.birthDate || '' : '';
     $('cli-insta').value = client ? client.instagram || '' : '';
     $('cli-notes').value = client ? client.notes || '' : '';
-    $('cli-in-raffle').checked = forceRaffle ? true : Boolean(client?.inRaffle);
+    $('cli-in-raffle').checked = forceRaffle ? true : false;
+    $('cli-raffle-group').style.display = inRafflePeriod() ? '' : 'none';
     openModal('modal-client');
   }
 
   async function saveClientForm(e) {
     e.preventDefault();
     const id = $('cli-id').value;
-    const inRaffle = $('cli-in-raffle').checked;
+    const inRaffle = inRafflePeriod() && $('cli-in-raffle').checked;
     const phone = $('cli-phone').value.trim();
 
     let existingByPhone = null;
@@ -1135,10 +1152,13 @@
       createdAt: new Date().toISOString(),
     };
     state.sales.push(newSale);
+    let autoEntry = null;
+    if (client && inRafflePeriod()) autoEntry = addRaffleEntryForClient(client);
 
     try {
       await window.AlleStorage.saveSale(state, newSale, product);
-      showToast(payment === 'Parcelado na Loja' ? 'Venda parcelada registrada!' : 'Venda registrada e estoque atualizado!');
+      if (autoEntry) await window.AlleStorage.saveRaffleEntry(state, autoEntry);
+      showToast(autoEntry ? 'Venda registrada e cupom do sorteio gerado!' : (payment === 'Parcelado na Loja' ? 'Venda parcelada registrada!' : 'Venda registrada e estoque atualizado!'));
     } catch (err) {
       showToast(err.message || 'Erro ao registrar venda na nuvem.');
     }
@@ -1178,7 +1198,13 @@
     $('btn-quick-add-product').addEventListener('click', () => openProductModal());
     $('btn-new-client').addEventListener('click', () => openClientModal());
     $('btn-quick-add-client').addEventListener('click', () => openClientModal());
-    $('btn-new-raffle-entry').addEventListener('click', () => openClientModal(null, true));
+    $('btn-save-raffle-config').addEventListener('click', async () => {
+      const cfg={active:$('raffle-active').checked,start:$('raffle-start').value,end:$('raffle-end').value,draw:$('raffle-draw').value};
+      if(cfg.active && (!cfg.start||!cfg.end||cfg.end<cfg.start)){showToast('Defina período válido do sorteio.');return;}
+      state.settings.raffleTitle=JSON.stringify(cfg); state.raffleWinner=null;
+      await window.AlleStorage.saveSettings(state); renderAll(); showToast(cfg.active?'Sorteio ativado!':'Sorteio desativado.');
+    });
+    $('btn-new-raffle-entry').addEventListener('click', () => { if(!inRafflePeriod()){showToast('Sorteio desativado ou fora do período.');return;} openClientModal(null, true); });
 
     // QR Code do Sorteio para Balcão
     $('btn-open-qr').addEventListener('click', () => {
@@ -1406,7 +1432,7 @@
         showToast('Cadastre pelo menos uma fichinha para sortear.');
         return;
       }
-      const winner = state.raffleEntries[Math.floor(Math.random() * state.raffleEntries.length)];
+      const pool=currentRaffleEntries(); if(!pool.length){showToast('Sem cupons do sorteio atual.');return;} const winner = pool[Math.floor(Math.random()*pool.length)];
       state.raffleWinner = winner;
       await window.AlleStorage.saveSettings(state);
       renderRaffle();

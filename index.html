@@ -80,9 +80,9 @@
               <strong>👩 Nova Cliente</strong>
               <span>Salvar contato e aniversário</span>
             </button>
-            <button class="quick-btn" data-go-view="raffle">
-              <strong>🎟️ Lançar Fichinha</strong>
-              <span>Sorteio 20/12/2026 às 16h</span>
+            <button class="quick-btn" data-go-view="raffle" id="btn-quick-raffle">
+              <strong>🎟️ Sorteio</strong>
+              <span id="quick-raffle-label">Sem sorteio ativo</span>
             </button>
             <button class="quick-btn" id="btn-home-backup">
               <strong>⬇️ Baixar backup</strong>
@@ -200,11 +200,21 @@
     <section id="view-raffle" class="view">
       <div class="section-header">
         <div>
-          <h2>Sorteio • 20/12/2026 às 16h</h2>
-          <p>Lance os dados das fichinhas aqui: cada ficha gera um cupom e salva a cliente automaticamente.</p>
+          <h2 id="raffle-title">Sorteio</h2>
+          <p id="raffle-subtitle">Só participa quem comprar no período estipulado. Cupons antigos não participam.</p>
         </div>
       </div>
 
+      <div class="card" style="margin-bottom:16px;">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;"><input type="checkbox" id="raffle-active"/> Sorteio ativo</label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:end;">
+          <label>Compras a partir de<br/><input type="date" class="input" id="raffle-start"/></label>
+          <label>Compras até<br/><input type="date" class="input" id="raffle-end"/></label>
+          <label>Data do sorteio<br/><input type="date" class="input" id="raffle-draw"/></label>
+          <button class="btn btn-primary" id="btn-save-raffle-config">Salvar sorteio</button>
+        </div>
+        <div class="row-meta" style="margin-top:8px;">Ligado: compra com cliente no período gera cupom automático; fichinha manual também vale no período. Desligado: nenhum cupom novo.</div>
+      </div>
       <div class="raffle-hero">
         <div>
           <strong style="font-size: 1.05rem;">🎟️ Cupons participantes: <span id="raffle-count">0</span></strong>
@@ -343,10 +353,10 @@
             <label>Observações <small>(tamanho preferido, estilo)</small></label>
             <input type="text" id="cli-notes" class="input" placeholder="Ex: Veste M, gosta de vestidos" />
           </div>
-          <div class="form-group full">
+          <div class="form-group full" id="cli-raffle-group">
             <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--ink);">
               <input type="checkbox" id="cli-in-raffle" />
-              Incluir também no Sorteio (20/12/2026 às 16h)
+              <span id="cli-raffle-label">Incluir também no sorteio</span>
             </label>
           </div>
         </div>
