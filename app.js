@@ -3,7 +3,7 @@
  */
 (function () {
   let state = null;
-  let activeView = 'home';
+  let activeView = 'stock';
   let activeClientTab = 'all';
   let activeSalesTab = 'all';
   let currentPhotoData = '';
@@ -1577,7 +1577,7 @@
     if (initialView && ['home', 'stock', 'clients', 'sales', 'raffle'].includes(initialView)) {
       switchView(initialView);
     } else {
-      renderAll();
+      switchView('stock');
     }
   }
 
