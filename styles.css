@@ -430,6 +430,39 @@ html, body {
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+/* Peça esgotada / última peça — destaque visual (22/12/2026) */
+.stock-ribbon {
+  position: absolute;
+  top: 14px;
+  right: -38px;
+  transform: rotate(35deg);
+  padding: 4px 42px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-align: center;
+  z-index: 2;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.ribbon-soldout { background: #C62828; color: #fff; }
+.ribbon-last { background: #F9A825; color: #3E2723; }
+
+.product-card.is-soldout .product-thumb img,
+.product-card.is-soldout .var-mini-thumb {
+  filter: grayscale(100%);
+  opacity: 0.45;
+}
+.product-card.is-soldout .product-name,
+.product-card.is-soldout .product-cat {
+  color: var(--muted);
+}
+.price-soldout .product-price {
+  text-decoration: line-through;
+  color: var(--muted);
 }
 
 .product-top {
@@ -931,7 +964,22 @@ html, body {
     font-size: 0.64rem;
     letter-spacing: 0.8px;
   }
-  .topbar-actions a[title="Abrir Instagram da loja"] {
-    display: none;
+  .topbar-actions .social-btn {
+    width: 30px;
+    height: 30px;
   }
 }
+
+/* Botões das redes sociais da loja (Instagram e TikTok) */
+.social-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  text-decoration: none;
+  flex: 0 0 auto;
+}
+.social-btn:hover { transform: translateY(-1px); }
+.social-btn svg { display: block; }

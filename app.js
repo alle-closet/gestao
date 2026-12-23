@@ -481,7 +481,8 @@
           .join('');
 
         return `
-          <article class="product-card">
+          <article class="product-card ${total <= 0 ? 'is-soldout' : total === 1 ? 'is-last' : ''}">
+            ${total <= 0 ? '<div class="stock-ribbon ribbon-soldout">ESGOTADA</div>' : total === 1 ? '<div class="stock-ribbon ribbon-last">ÚLTIMA PEÇA</div>' : ''}
             <div class="product-top">
               <div class="product-thumb ${p.photo ? 'clickable' : ''}" ${
           p.photo
@@ -492,7 +493,7 @@
                 <div class="product-cat">${escapeHtml(p.category)}</div>
                 <h3 class="product-name">${escapeHtml(p.name)}</h3>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-                  ${formatPriceOrPending(p.price)}
+                  <span class="${total <= 0 ? 'price-soldout' : ''}">${formatPriceOrPending(p.price)}</span>
                   ${getStockBadge(total)}
                 </div>
                 ${p.notes ? `<div class="row-meta" style="margin-top:4px;">${escapeHtml(p.notes)}</div>` : ''}
