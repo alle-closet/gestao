@@ -245,9 +245,9 @@
     const bdaysMonth = state.clients.filter((c) => isBirthdayThisMonth(c.birthDate));
     const bdaysToday = state.clients.filter((c) => isBirthdayToday(c.birthDate));
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = toLocalISODate();
     const salesToday = state.sales
-      .filter((s) => s.createdAt.slice(0, 10) === todayStr)
+      .filter((s) => toLocalISODate(new Date(s.createdAt)) === todayStr)
       .reduce((sum, s) => sum + Number(s.total || 0), 0);
 
     $('home-kpis').innerHTML = `
@@ -576,10 +576,10 @@
     const monthStr = todayStr.slice(0, 7);
 
     const totalToday = state.sales
-      .filter((s) => s.createdAt.slice(0, 10) === todayStr)
+      .filter((s) => toLocalISODate(new Date(s.createdAt)) === todayStr)
       .reduce((sum, s) => sum + Number(s.total || 0), 0);
     const totalMonth = state.sales
-      .filter((s) => s.createdAt.slice(0, 7) === monthStr)
+      .filter((s) => toLocalISODate(new Date(s.createdAt)).slice(0, 7) === monthStr)
       .reduce((sum, s) => sum + Number(s.total || 0), 0);
 
     let totalPending = 0;
