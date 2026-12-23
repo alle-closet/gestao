@@ -620,6 +620,8 @@
       </div>
     `;
 
+    const clientTotals = {};
+    state.sales.forEach((s) => { if (!s.clientName) return; const f=getSaleFinancials(s); if(!clientTotals[s.clientName]) clientTotals[s.clientName]={pending:0,total:0,count:0}; clientTotals[s.clientName].pending+=f.pendingAmount; clientTotals[s.clientName].total+=Number(s.total||0); clientTotals[s.clientName].count++; });
     const filteredSales = state.sales.filter((s) => {
       const fin = getSaleFinancials(s);
       if (activeSalesTab === 'pending') return !fin.isSettled;
@@ -701,7 +703,7 @@
           </div>
           <span class="row-meta">
             ${formatDateShort(s.createdAt)} • ${escapeHtml(s.payment)}
-            ${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)}` : ''}
+            ${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)} • <strong>Total da cliente: ${formatMoney(clientTotals[s.clientName]?.total||0)} em ${clientTotals[s.clientName]?.count||0} compra(s)${clientTotals[s.clientName]?.pending>0?` • Falta ${formatMoney(clientTotals[s.clientName].pending)}`:''}</strong>` : ''}
           </span>
         </div>
         <div class="row-actions">
