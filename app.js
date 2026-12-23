@@ -397,7 +397,7 @@
 
     const sizes = new Set();
     state.products.forEach((p) => (p.variants || []).forEach((v) => v.size && sizes.add(v.size.toUpperCase())));
-    const sizeOrder = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'ÚNICO'];
+    const sizeOrder = ['PP', 'P', 'M', 'G', 'GG', 'XG', 'G1', 'G2', 'ÚNICO'];
     const sortedSizes = [...sizes].sort((a, b) => {
       const ia = sizeOrder.indexOf(a);
       const ib = sizeOrder.indexOf(b);
@@ -769,7 +769,7 @@
     row.innerHTML = `
       <input type="text" class="input var-color" placeholder="Cor (ex: Preto)" value="${escapeHtml(variant.color)}" required />
       <select class="select var-size">
-        ${['PP', 'P', 'M', 'G', 'GG', 'XG', '36', '38', '40', '42', '44', 'ÚNICO']
+        ${['PP', 'P', 'M', 'G', 'GG', 'XG', 'G1', 'G2', '36', '38', '40', '42', '44', 'ÚNICO']
           .map((s) => `<option value="${s}" ${String(variant.size).toUpperCase() === s ? 'selected' : ''}>${s}</option>`)
           .join('')}
       </select>
