@@ -679,6 +679,7 @@
                     </div>
                     <div class="row-actions">
                       ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Lembrar</a>` : ''}
+                      ${!inst.paid ? `<button class="btn btn-soft btn-sm" data-edit-inst-date="${inst.number}" data-sale-id="${s.id}">📅 Alterar data</button>` : ''}
                       <button class="btn ${inst.paid ? 'btn-soft' : 'btn-primary'} btn-sm" data-toggle-inst="${inst.number}" data-sale-id="${s.id}">
                         ${inst.paid ? '↩️ Desfazer' : '✅ Receber'}
                       </button>
@@ -1383,6 +1384,22 @@
         return;
       }
 
+      const editInstDate = e.target.closest('[data-edit-inst-date]');
+      if (editInstDate) {
+        const sale = state.sales.find((s) => s.id === editInstDate.dataset.saleId);
+        const inst = sale?.installments?.find((i) => Number(i.number) === parseInt(editInstDate.dataset.editInstDate, 10));
+        if (!sale || !inst) return;
+        const atual = inst.dueDate ? inst.dueDate.split('-').reverse().join('/') : '';
+        const nova = prompt(`Nova data de vencimento da parcela ${inst.number} (dd/mm/aaaa):`, atual);
+        if (!nova) return;
+        const m = nova.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        if (!m) { showToast('Data inválida. Use dd/mm/aaaa.'); return; }
+        const iso = `${m[3]}-${m[2]}-${m[1]}`;
+        const old = inst.dueDate; inst.dueDate = iso;
+        try { await window.AlleStorage.saveSale(state, sale, null); renderAll(); showToast(`Parcela ${inst.number} agora vence em ${nova.trim()}.`); }
+        catch (err) { inst.dueDate = old; showToast(err.message || 'Erro ao alterar data.'); }
+        return;
+      }
       const toggleInst = e.target.closest('[data-toggle-inst]');
       if (toggleInst) {
         const sale = state.sales.find((s) => s.id === toggleInst.dataset.saleId);
