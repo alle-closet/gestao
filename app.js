@@ -1501,6 +1501,15 @@
       showToast('Backup baixado!');
     });
 
+    $('btn-home-backup').addEventListener('click', () => {
+      if (!state) {
+        showToast('Aguarde os dados carregarem e tente de novo.');
+        return;
+      }
+      window.AlleStorage.exportBackupFile(state);
+      showToast('Backup baixado!');
+    });
+
     $('input-import-backup').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
