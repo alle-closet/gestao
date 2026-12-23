@@ -387,7 +387,7 @@
 
   // ---------- Render: Estoque ----------
   function populateStockFilterOptions() {
-    const baseCats = ['Vestidos', 'Blusas', 'Bodys', 'Calças', 'Conjuntos', 'Saias', 'Shorts', 'Macacões', 'Macaquinhos', 'Acessórios', 'Outros'];
+    const baseCats = ['Vestidos', 'Blusas', 'Bodys', 'Calças', 'Conjuntos', 'Saias', 'Shorts', 'Bermudas Jeans', 'Macacões', 'Macaquinhos', 'Acessórios', 'Outros'];
     const cats = [...new Set([...baseCats, ...state.products.map((p) => p.category).filter(Boolean)])].sort();
     const currentCat = $('stock-filter-cat').value;
     $('stock-filter-cat').innerHTML =
