@@ -622,6 +622,8 @@
 
     const clientTotals = {};
     state.sales.forEach((s) => { if (!s.clientName) return; const f=getSaleFinancials(s); if(!clientTotals[s.clientName]) clientTotals[s.clientName]={pending:0,total:0,count:0}; clientTotals[s.clientName].pending+=f.pendingAmount; clientTotals[s.clientName].total+=Number(s.total||0); clientTotals[s.clientName].count++; });
+    const byClient = Object.entries(clientTotals).filter(([,v])=>v.pending>0).sort((a,b)=>b[1].pending-a[1].pending);
+    $('sales-by-client').innerHTML = byClient.length ? `<div class="card" style="margin-bottom:16px;"><h3 class="card-title">💳 A receber por cliente</h3>${byClient.map(([name,v])=>`<div class="row-card"><div class="row-main"><strong>${escapeHtml(name)}</strong><span class="row-meta">${v.count} compra(s) • Total ${formatMoney(v.total)}</span></div><strong style="color:var(--accent);">Falta ${formatMoney(v.pending)}</strong></div>`).join('')}</div>` : '';
     const filteredSales = state.sales.filter((s) => {
       const fin = getSaleFinancials(s);
       if (activeSalesTab === 'pending') return !fin.isSettled;
