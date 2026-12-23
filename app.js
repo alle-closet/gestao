@@ -387,7 +387,8 @@
 
   // ---------- Render: Estoque ----------
   function populateStockFilterOptions() {
-    const cats = [...new Set(state.products.map((p) => p.category).filter(Boolean))].sort();
+    const baseCats = ['Vestidos', 'Blusas', 'Bodys', 'Calças', 'Conjuntos', 'Saias', 'Shorts', 'Macacões', 'Acessórios', 'Outros'];
+    const cats = [...new Set([...baseCats, ...state.products.map((p) => p.category).filter(Boolean)])].sort();
     const currentCat = $('stock-filter-cat').value;
     $('stock-filter-cat').innerHTML =
       '<option value="">Todas categorias</option>' +
