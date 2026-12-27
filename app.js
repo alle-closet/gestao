@@ -6,6 +6,9 @@
   let activeView = 'stock';
   let activeClientTab = 'all';
   let activeSalesTab = 'all';
+  let activeSalesPane = 'receber';
+  let salesSearchTerm = '';
+  const expandedSales = new Set();
   let currentPhotoData = '';
 
   const $ = (id) => document.getElementById(id);
@@ -578,6 +581,57 @@
   }
 
   // ---------- Render: Vendas ----------
+  function normalizeSearch(text) {
+    return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  // Caixa de parcelas de uma venda (usada em "A receber" e no detalhe do Histórico).
+  // pane entra no id do campo de data p/ não duplicar id quando a mesma venda aparece nas duas sub-abas.
+  function saleInstallmentsHtml(s, fin, todayStr, pane, onlyOpen) {
+    if (!fin.isInstallment) return '';
+    const list = onlyOpen ? s.installments.filter((i) => !i.paid) : s.installments;
+    return `
+          <div class="sale-installments">
+            <div class="row-meta">
+              ${fin.downPayment > 0 ? `Entrada: <strong>${formatMoney(fin.downPayment)}</strong> (${escapeHtml(s.downPaymentMethod || 'Pix')}) • ` : 'Sem entrada • '}
+              Recebido: <strong>${formatMoney(fin.received)}</strong> de <strong>${formatMoney(s.total)}</strong>
+              ${s.saleNotes ? ` • Obs.: ${escapeHtml(s.saleNotes)}` : ''}
+            </div>
+            ${s.installments.filter(i=>!i.paid).length>1 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;"><input type="date" class="input" id="merge-date-${pane}-${s.id}" style="max-width:180px;"/><button class="btn btn-soft btn-sm" data-merge-inst="${s.id}">Juntar em 1 parcela</button></div>` : ''}
+            ${list
+              .map((inst) => {
+                const isOverdue = !inst.paid && inst.dueDate && inst.dueDate < todayStr;
+                const isToday = !inst.paid && inst.dueDate && inst.dueDate === todayStr;
+                const rowClass = inst.paid ? 'paid' : isOverdue ? 'overdue' : '';
+                const waUrl = !inst.paid ? buildInstallmentReminderUrl(s, inst) : '';
+                const pill = inst.paid
+                  ? `<span class="badge badge-ok">Paga${inst.paidAt ? ` em ${formatISODateBR(inst.paidAt)}` : ''}</span>`
+                  : isOverdue
+                  ? `<span class="badge badge-err">Atrasada (${formatISODateBR(inst.dueDate)})</span>`
+                  : isToday
+                  ? `<span class="badge badge-warn">Vence hoje</span>`
+                  : `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>`;
+                return `
+                  <div class="inst-item ${rowClass}">
+                    <div>
+                      <strong>Parcela ${inst.number}/${s.installments.length}</strong> • ${formatMoney(inst.amount)}
+                      ${pill}
+                    </div>
+                    <div class="row-actions">
+                      ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Lembrar</a>` : ''}
+                      ${!inst.paid ? `<button class="btn btn-soft btn-sm" data-edit-inst-date="${inst.number}" data-sale-id="${s.id}">📅 Alterar data</button>` : ''}
+                      <button class="btn ${inst.paid ? 'btn-soft' : 'btn-primary'} btn-sm" data-toggle-inst="${inst.number}" data-sale-id="${s.id}">
+                        ${inst.paid ? '↩️ Desfazer' : '✅ Receber'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+  }
+
   function renderSales() {
     const now = new Date();
     const todayStr = toLocalISODate(now);
@@ -620,22 +674,86 @@
       </div>
     `;
 
-    const clientTotals = {};
-    state.sales.forEach((s) => { if (!s.clientName) return; const f=getSaleFinancials(s); if(!clientTotals[s.clientName]) clientTotals[s.clientName]={pending:0,total:0,count:0}; clientTotals[s.clientName].pending+=f.pendingAmount; clientTotals[s.clientName].total+=Number(s.total||0); clientTotals[s.clientName].count++; });
-    const byClient = Object.entries(clientTotals).filter(([,v])=>v.pending>0).sort((a,b)=>b[1].pending-a[1].pending);
-    $('sales-by-client').innerHTML = byClient.length ? `<div class="card" style="margin-bottom:16px;"><h3 class="card-title">💳 A receber por cliente</h3>${byClient.map(([name,v])=>`<div class="row-card"><div class="row-main"><strong>${escapeHtml(name)}</strong><span class="row-meta">${v.count} compra(s) • Total ${formatMoney(v.total)}</span></div><strong style="color:var(--accent);">Falta ${formatMoney(v.pending)}</strong></div>`).join('')}</div>` : '';
+    // Sub-abas: "A receber" abre primeiro; histórico fica no canto dele.
+    document.querySelectorAll('[data-sales-pane]').forEach((b) => {
+      const on = b.dataset.salesPane === activeSalesPane;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('sales-pane-receber').hidden = activeSalesPane !== 'receber';
+    $('sales-pane-historico').hidden = activeSalesPane !== 'historico';
+
+    // ----- A receber por cliente (só quem ainda vai pagar) -----
+    const pendingByClient = {};
+    state.sales.forEach((s) => {
+      const fin = getSaleFinancials(s);
+      if (fin.pendingAmount <= 0) return;
+      const name = s.clientName || 'Sem cliente';
+      if (!pendingByClient[name]) pendingByClient[name] = { pending: 0, sales: [], nextDue: '' };
+      pendingByClient[name].pending += fin.pendingAmount;
+      pendingByClient[name].sales.push(s);
+      (s.installments || []).filter((i) => !i.paid && i.dueDate).forEach((i) => {
+        if (!pendingByClient[name].nextDue || i.dueDate < pendingByClient[name].nextDue) {
+          pendingByClient[name].nextDue = i.dueDate;
+        }
+      });
+    });
+    const byClient = Object.entries(pendingByClient).sort((a, b) => {
+      const da = a[1].nextDue || '9999-12-31';
+      const db = b[1].nextDue || '9999-12-31';
+      return da === db ? b[1].pending - a[1].pending : da < db ? -1 : 1;
+    });
+
+    $('sales-by-client').innerHTML = byClient.length
+      ? `<div class="card"><h3 class="card-title">💳 A receber por cliente</h3>${byClient
+          .map(([name, v]) => {
+            const overdue = v.nextDue && v.nextDue < todayStr;
+            const dueLabel = v.nextDue
+              ? overdue
+                ? `<span class="badge badge-err">⚠️ Venceu ${formatISODateBR(v.nextDue)}</span>`
+                : v.nextDue === todayStr
+                ? `<span class="badge badge-warn">Vence hoje</span>`
+                : `<span class="badge badge-soft">Próximo venc.: ${formatISODateBR(v.nextDue)}</span>`
+              : '';
+            return `
+            <div class="client-pending-card">
+              <div class="client-pending-head">
+                <div class="row-main">
+                  <strong>${escapeHtml(name)}</strong>
+                  <span class="row-meta">${v.sales.length} compra(s) em aberto ${dueLabel}</span>
+                </div>
+                <strong class="client-pending-value">Falta ${formatMoney(v.pending)}</strong>
+              </div>
+              ${v.sales
+                .map(
+                  (s) => `
+                <div class="client-pending-sale">
+                  <div class="row-meta"><strong>${escapeHtml(s.productName)} (${escapeHtml(s.variantLabel)}) × ${s.qty}</strong> • ${formatDateShort(s.createdAt)}</div>
+                  ${saleInstallmentsHtml(s, getSaleFinancials(s), todayStr, 'receber', true)}
+                </div>`
+                )
+                .join('')}
+            </div>`;
+          })
+          .join('')}</div>`
+      : '<div class="empty-state">🎉 Ninguém devendo no crediário. Tudo recebido!</div>';
+
+    // ----- Histórico compacto -----
+    const term = normalizeSearch(salesSearchTerm.trim());
     const filteredSales = state.sales.filter((s) => {
       const fin = getSaleFinancials(s);
-      if (activeSalesTab === 'pending') return !fin.isSettled;
-      if (activeSalesTab === 'paid') return fin.isSettled;
-      return true;
+      if (activeSalesTab === 'pending' && fin.isSettled) return false;
+      if (activeSalesTab === 'paid' && !fin.isSettled) return false;
+      if (!term) return true;
+      const hay = normalizeSearch(`${s.clientName || ''} ${s.productName || ''} ${s.variantLabel || ''} ${s.payment || ''}`);
+      return hay.includes(term);
     });
 
     if (filteredSales.length === 0) {
       $('sales-list').innerHTML =
         state.sales.length === 0
           ? '<div class="empty-state">Nenhuma venda registrada ainda. Clique em <strong>+ Nova Venda</strong> para testar a baixa automática do estoque.</div>'
-          : '<div class="empty-state">Nenhuma venda encontrada neste filtro.</div>';
+          : '<div class="empty-state">Nenhuma venda encontrada neste filtro/busca.</div>';
       return;
     }
 
@@ -643,7 +761,7 @@
       .reverse()
       .map((s) => {
         const fin = getSaleFinancials(s);
-        let statusBadge = '';
+        let statusBadge = '<span class="badge badge-ok">✅ Paga</span>';
         if (fin.isInstallment) {
           if (fin.isSettled) {
             statusBadge = '<span class="badge badge-ok">✅ Quitada</span>';
@@ -653,67 +771,31 @@
             statusBadge = `<span class="badge badge-warn">⏳ Falta ${formatMoney(fin.pendingAmount)}</span>`;
           }
         }
-
-        const installmentsHtml = fin.isInstallment
-          ? `
-          <div class="sale-installments">
-            <div class="row-meta">
-              ${fin.downPayment > 0 ? `Entrada: <strong>${formatMoney(fin.downPayment)}</strong> (${escapeHtml(s.downPaymentMethod || 'Pix')}) • ` : 'Sem entrada • '}
-              Recebido: <strong>${formatMoney(fin.received)}</strong> de <strong>${formatMoney(s.total)}</strong>
-              ${s.saleNotes ? ` • Obs.: ${escapeHtml(s.saleNotes)}` : ''}
-            </div>
-            ${s.installments.filter(i=>!i.paid).length>1 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;"><input type="date" class="input" id="merge-date-${s.id}" style="max-width:180px;"/><button class="btn btn-soft btn-sm" data-merge-inst="${s.id}">Juntar em 1 parcela</button></div>` : ''}
-            ${s.installments
-              .map((inst) => {
-                const isOverdue = !inst.paid && inst.dueDate && inst.dueDate < todayStr;
-                const isToday = !inst.paid && inst.dueDate && inst.dueDate === todayStr;
-                const rowClass = inst.paid ? 'paid' : isOverdue ? 'overdue' : '';
-                const waUrl = !inst.paid ? buildInstallmentReminderUrl(s, inst) : '';
-                const pill = inst.paid
-                  ? `<span class="badge badge-ok">Paga${inst.paidAt ? ` em ${formatISODateBR(inst.paidAt)}` : ''}</span>`
-                  : isOverdue
-                  ? `<span class="badge badge-err">Atrasada (${formatISODateBR(inst.dueDate)})</span>`
-                  : isToday
-                  ? `<span class="badge badge-warn">Vence hoje</span>`
-                  : `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>`;
-                return `
-                  <div class="inst-item ${rowClass}">
-                    <div>
-                      <strong>Parcela ${inst.number}/${s.installments.length}</strong> • ${formatMoney(inst.amount)}
-                      ${pill}
-                    </div>
-                    <div class="row-actions">
-                      ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Lembrar</a>` : ''}
-                      ${!inst.paid ? `<button class="btn btn-soft btn-sm" data-edit-inst-date="${inst.number}" data-sale-id="${s.id}">📅 Alterar data</button>` : ''}
-                      <button class="btn ${inst.paid ? 'btn-soft' : 'btn-primary'} btn-sm" data-toggle-inst="${inst.number}" data-sale-id="${s.id}">
-                        ${inst.paid ? '↩️ Desfazer' : '✅ Receber'}
-                      </button>
-                    </div>
-                  </div>
-                `;
-              })
-              .join('')}
-          </div>
-        `
-          : '';
-
+        const open = expandedSales.has(s.id);
         return `
-      <div class="row-card">
-        <div class="row-main">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div class="sale-compact ${open ? 'open' : ''}">
+        <button type="button" class="sale-compact-head" data-toggle-sale-detail="${s.id}" aria-expanded="${open}">
+          <span class="sale-compact-main">
             <strong>${escapeHtml(s.productName)} (${escapeHtml(s.variantLabel)}) × ${s.qty}</strong>
+            <span class="row-meta">${s.clientName ? `${escapeHtml(s.clientName)} • ` : ''}${formatDateShort(s.createdAt)}</span>
             ${statusBadge}
-          </div>
-          <span class="row-meta">
-            ${formatDateShort(s.createdAt)} • ${escapeHtml(s.payment)}
-            ${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)} • <strong>Total da cliente: ${formatMoney(clientTotals[s.clientName]?.total||0)} em ${clientTotals[s.clientName]?.count||0} compra(s)${clientTotals[s.clientName]?.pending>0?` • Falta ${formatMoney(clientTotals[s.clientName].pending)}`:''}</strong>` : ''}
           </span>
-        </div>
-        <div class="row-actions">
-          <strong style="color:var(--accent);font-size:1rem;">${formatMoney(s.total)}</strong>
-          <button class="btn btn-danger btn-sm" data-cancel-sale="${s.id}" title="Estornar venda e devolver ao estoque">Estornar</button>
-        </div>
-        ${installmentsHtml}
+          <span class="sale-compact-side">
+            <strong class="sale-compact-value">${formatMoney(s.total)}</strong>
+            <span class="sale-compact-chevron">${open ? '▾' : '▸'}</span>
+          </span>
+        </button>
+        ${
+          open
+            ? `<div class="sale-compact-detail">
+                <div class="row-meta">${formatDateShort(s.createdAt)} • ${escapeHtml(s.payment)}${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)}` : ''}</div>
+                ${saleInstallmentsHtml(s, fin, todayStr, 'historico', false)}
+                <div class="row-actions" style="margin-top:10px;">
+                  <button class="btn btn-danger btn-sm" data-cancel-sale="${s.id}" title="Estornar venda e devolver ao estoque">Estornar</button>
+                </div>
+              </div>`
+            : ''
+        }
       </div>
     `;
       })
@@ -1293,6 +1375,18 @@
       renderSales();
     });
 
+    $('sales-subtabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-sales-pane]');
+      if (!btn) return;
+      activeSalesPane = btn.dataset.salesPane;
+      renderSales();
+    });
+
+    $('sales-search').addEventListener('input', (e) => {
+      salesSearchTerm = e.target.value;
+      renderSales();
+    });
+
     // Formulários
     $('btn-add-variant-row').addEventListener('click', () => addVariantBuilderRow());
     $('form-product').addEventListener('submit', saveProductForm);
@@ -1389,10 +1483,19 @@
         return;
       }
 
+      const toggleSaleDetail = e.target.closest('[data-toggle-sale-detail]');
+      if (toggleSaleDetail) {
+        const id = toggleSaleDetail.dataset.toggleSaleDetail;
+        if (expandedSales.has(id)) expandedSales.delete(id);
+        else expandedSales.add(id);
+        renderSales();
+        return;
+      }
+
       const mergeInst = e.target.closest('[data-merge-inst]');
       if (mergeInst) {
         const sale = state.sales.find((s) => s.id === mergeInst.dataset.mergeInst);
-        const dateEl = document.getElementById('merge-date-' + mergeInst.dataset.mergeInst);
+        const dateEl = mergeInst.closest('.sale-installments')?.querySelector('input[type="date"]');
         if (!sale || !dateEl?.value) { showToast('Escolha a data da parcela única.'); return; }
         const open = sale.installments.filter(i=>!i.paid);
         const amount = Math.round(open.reduce((a,i)=>a+Number(i.amount||0),0)*100)/100;

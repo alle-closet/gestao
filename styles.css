@@ -983,3 +983,100 @@ html, body {
 }
 .social-btn:hover { transform: translateY(-1px); }
 .social-btn svg { display: block; }
+
+/* Vendas: sub-abas A receber / Histórico (27/12/2026) */
+.sales-subtabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.sales-subtab-btn {
+  flex: 1 1 0;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sales-subtab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.sales-search {
+  width: 100%;
+  margin-bottom: 12px;
+  min-height: 44px;
+}
+.client-pending-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--surface);
+}
+.client-pending-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.client-pending-value {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.client-pending-sale {
+  border-top: 1px dashed var(--border);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.sale-compact {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.sale-compact-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: 56px;
+}
+.sale-compact-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sale-compact-side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sale-compact-value {
+  color: var(--accent);
+}
+.sale-compact-chevron {
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+.sale-compact-detail {
+  border-top: 1px dashed var(--border);
+  padding: 12px;
+}

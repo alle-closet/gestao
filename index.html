@@ -184,16 +184,26 @@
 
       <div class="kpi-grid" id="sales-kpis"></div>
 
-      <div class="tabs" id="sales-tabs">
-        <button class="tab-btn active" data-sales-tab="all">Todas</button>
-        <button class="tab-btn" data-sales-tab="pending">⏳ A Receber</button>
-        <button class="tab-btn" data-sales-tab="paid">✅ Quitadas</button>
+      <div class="sales-subtabs" id="sales-subtabs" role="tablist" aria-label="Vendas">
+        <button class="sales-subtab-btn active" data-sales-pane="receber" role="tab" aria-selected="true">💳 A receber</button>
+        <button class="sales-subtab-btn" data-sales-pane="historico" role="tab" aria-selected="false">🧾 Histórico</button>
       </div>
 
-      <div class="card">
-        <h3 class="card-title">Histórico de Vendas</h3>
+      <div id="sales-pane-receber">
         <div id="sales-by-client"></div>
-        <div id="sales-list" class="list-stack"></div>
+      </div>
+
+      <div id="sales-pane-historico" hidden>
+        <input type="search" class="input sales-search" id="sales-search" placeholder="🔎 Buscar por cliente ou peça..." autocomplete="off" />
+        <div class="tabs" id="sales-tabs">
+          <button class="tab-btn active" data-sales-tab="all">Todas</button>
+          <button class="tab-btn" data-sales-tab="pending">⏳ A Receber</button>
+          <button class="tab-btn" data-sales-tab="paid">✅ Quitadas</button>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Histórico de Vendas</h3>
+          <div id="sales-list" class="list-stack"></div>
+        </div>
       </div>
     </section>
 
