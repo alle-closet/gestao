@@ -773,7 +773,7 @@
         }
         const open = expandedSales.has(s.id);
         return `
-      <div class="sale-compact ${open ? 'open' : ''}">
+      <div class="sale-compact ${open ? 'open' : ''} ${fin.isInstallment && !fin.isSettled ? 'sale-pending' : ''}">
         <button type="button" class="sale-compact-head" data-toggle-sale-detail="${s.id}" aria-expanded="${open}">
           <span class="sale-compact-main">
             <strong>${escapeHtml(s.productName)} (${escapeHtml(s.variantLabel)}) × ${s.qty}</strong>

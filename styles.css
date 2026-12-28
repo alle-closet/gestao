@@ -1013,10 +1013,24 @@ html, body {
 }
 .client-pending-card {
   border: 1px solid var(--border);
+  /* Tarja leve rosa/dourada: olho bate em quem ainda vai pagar */
+  border-left: 6px solid #c98a94;
+  box-shadow: inset 3px 0 0 var(--blush-deep);
   border-radius: 12px;
-  padding: 12px;
+  padding: 12px 12px 12px 14px;
   margin-bottom: 12px;
-  background: var(--surface);
+  background: linear-gradient(90deg, rgba(214, 186, 182, 0.18), var(--surface) 34%);
+}
+.client-pending-head .row-main > strong {
+  font-size: 1.08rem;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+.client-pending-sale > .row-meta:first-child {
+  background: var(--surface-soft);
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: var(--ink);
 }
 .client-pending-head {
   display: flex;
@@ -1039,6 +1053,12 @@ html, body {
   border-radius: 12px;
   background: var(--surface);
   overflow: hidden;
+}
+/* Tarja fina só nas vendas que ainda faltam pagar */
+.sale-compact.sale-pending {
+  border-left: 5px solid #c98a94;
+  box-shadow: inset 2px 0 0 var(--blush-deep);
+  background: linear-gradient(90deg, rgba(214, 186, 182, 0.16), var(--surface) 30%);
 }
 .sale-compact-head {
   width: 100%;
