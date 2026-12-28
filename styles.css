@@ -560,6 +560,38 @@ html, body {
 .badge-err { background: var(--err-bg); color: var(--err-text); }
 .badge-soft { background: var(--surface-soft); color: var(--ink); }
 
+/* Alerta discreto de vencimento (A receber): só a data muda de cor */
+.badge-due-far { background: #ece7e4; color: var(--muted); }
+.badge-due-soon { background: var(--warn-bg); color: var(--warn-text); }
+.badge-due-today { background: #f3d3da; color: #8a2f42; }
+.badge-due-overdue { background: var(--err-bg); color: var(--err-text); gap: 6px; }
+.due-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c0392b;
+  flex: 0 0 auto;
+  animation: due-dot-pulse 1.6s ease-in-out infinite;
+}
+@keyframes due-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.72); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .due-dot { animation: none; }
+}
+.next-due-summary {
+  background: var(--surface-soft);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 12px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.next-due-summary strong { color: var(--ink); }
+.next-due-summary-overdue { background: var(--err-bg); color: var(--err-text); }
+.next-due-summary-overdue strong { color: var(--err-text); }
+
 .variants-list {
   padding: 10px 14px;
   display: flex;

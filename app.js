@@ -69,6 +69,46 @@
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
 
+  function formatISODateShortBR(isoDate) {
+    if (!isoDate) return '';
+    const parts = String(isoDate).slice(0, 10).split('-');
+    if (parts.length !== 3) return isoDate;
+    return `${parts[2]}/${parts[1]}`;
+  }
+
+  // Diferença em dias entre duas datas ISO (yyyy-mm-dd), sem erro de fuso:
+  // compara só ano/mês/dia em UTC, ignorando hora e horário de verão.
+  function daysUntilISO(isoDate, todayStr) {
+    const toDayNumber = (iso) => {
+      const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+      return Math.round(Date.UTC(y, m - 1, d) / 86400000);
+    };
+    return toDayNumber(isoDate) - toDayNumber(todayStr);
+  }
+
+  // Selo discreto de vencimento no cartão da cliente (A receber).
+  // Só a data muda de cor; o nome nunca pisca. Atrasada ganha uma
+  // bolinha pulsando ao lado da data.
+  function dueBadgeHtml(nextDue, todayStr) {
+    if (!nextDue) return '';
+    const diff = daysUntilISO(nextDue, todayStr);
+    const short = formatISODateShortBR(nextDue);
+    if (diff < 0) {
+      const days = Math.abs(diff);
+      return `<span class="badge badge-due-overdue"><span class="due-dot" aria-hidden="true"></span>atrasada há ${days} ${days === 1 ? 'dia' : 'dias'} · ${short}</span>`;
+    }
+    if (diff === 0) {
+      return `<span class="badge badge-due-today">vence hoje · ${short}</span>`;
+    }
+    if (diff === 1) {
+      return `<span class="badge badge-due-soon">vence amanhã · ${short}</span>`;
+    }
+    if (diff <= 3) {
+      return `<span class="badge badge-due-soon">vence ${short} · em ${diff} dias</span>`;
+    }
+    return `<span class="badge badge-due-far">vence ${short} · em ${diff} dias</span>`;
+  }
+
   function getSaleFinancials(sale) {
     const total = Number(sale.total || 0);
     const list = Array.isArray(sale.installments) ? sale.installments : [];
@@ -704,17 +744,30 @@
       return da === db ? b[1].pending - a[1].pending : da < db ? -1 : 1;
     });
 
+    // Resumo discreto: data de vencimento mais próxima (ou a mais antiga,
+    // se houver atrasada) e quanto vence nela.
+    let nextDueDate = '';
+    let nextDueAmount = 0;
+    state.sales.forEach((s) => {
+      (s.installments || []).filter((i) => !i.paid && i.dueDate).forEach((i) => {
+        if (!nextDueDate || i.dueDate < nextDueDate) {
+          nextDueDate = i.dueDate;
+          nextDueAmount = Number(i.amount || 0);
+        } else if (i.dueDate === nextDueDate) {
+          nextDueAmount += Number(i.amount || 0);
+        }
+      });
+    });
+    const nextDueSummary = nextDueDate
+      ? `<div class="next-due-summary${nextDueDate < todayStr ? ' next-due-summary-overdue' : ''}">${
+          nextDueDate < todayStr ? 'Vencimento mais antigo' : 'Próximo vencimento'
+        }: <strong>${formatISODateShortBR(nextDueDate)}</strong> · <strong>${formatMoney(nextDueAmount)}</strong></div>`
+      : '';
+
     $('sales-by-client').innerHTML = byClient.length
-      ? `<div class="card"><h3 class="card-title">💳 A receber por cliente</h3>${byClient
+      ? `<div class="card"><h3 class="card-title">💳 A receber por cliente</h3>${nextDueSummary}${byClient
           .map(([name, v]) => {
-            const overdue = v.nextDue && v.nextDue < todayStr;
-            const dueLabel = v.nextDue
-              ? overdue
-                ? `<span class="badge badge-err">⚠️ Venceu ${formatISODateBR(v.nextDue)}</span>`
-                : v.nextDue === todayStr
-                ? `<span class="badge badge-warn">Vence hoje</span>`
-                : `<span class="badge badge-soft">Próximo venc.: ${formatISODateBR(v.nextDue)}</span>`
-              : '';
+            const dueLabel = dueBadgeHtml(v.nextDue, todayStr);
             return `
             <div class="client-pending-card">
               <div class="client-pending-head">
