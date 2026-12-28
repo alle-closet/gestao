@@ -155,6 +155,7 @@
         birthdayMessage:
           'Olá {nome}! Tudo bem? 💕 Hoje é um dia muito especial e a Alle Closet passa para te desejar um feliz aniversário cheio de saúde, alegrias e muito estilo! 🎂✨',
         raffleTitle: 'Sorteio Alle Closet • 20/12/2026 às 16h',
+        mpFeePercent: '',
       },
       products: getNewArrivalsProducts(),
       clients: [
@@ -180,6 +181,7 @@
         },
       ],
       sales: [],
+      expenses: [],
       raffleEntries: [
         {
           id: 'raf_demo_1',
@@ -214,10 +216,12 @@
         birthdayMessage:
           'Olá {nome}! Tudo bem? 💕 Hoje é um dia muito especial e a Alle Closet passa para te desejar um feliz aniversário cheio de saúde, alegrias e muito estilo! 🎂✨',
         raffleTitle: 'Sorteio Alle Closet • 20/12/2026 às 16h',
+        mpFeePercent: '',
       },
       products: [],
       clients: [],
       sales: [],
+      expenses: [],
       raffleEntries: [],
       raffleWinner: null,
     };
@@ -354,6 +358,9 @@
 
   function migrateState(loaded) {
     if (!loaded) return createInitialState();
+    if (!Array.isArray(loaded.expenses)) loaded.expenses = [];
+    if (!loaded.settings) loaded.settings = createEmptyState().settings;
+    if (loaded.settings.mpFeePercent === undefined) loaded.settings.mpFeePercent = '';
     const seedVer = loaded.catalogSeedVersion || 0;
     const arrivals = getNewArrivalsProducts();
     const arrivalMap = new Map(arrivals.map((p) => [p.id, p]));
@@ -487,6 +494,17 @@
       downPaymentMethod: r.down_payment_method || '',
       installments: Array.isArray(r.installments) ? r.installments : [],
       saleNotes: r.sale_notes || '',
+      // Embalagem/entrega/envio (vendas antigas: extras vazio = zeros)
+      giftWrap: Boolean(r.extras?.giftWrap),
+      giftWrapFee: 0,
+      giftType: r.extras?.giftType || '',
+      giftCost: Number(r.extras?.giftCost || 0),
+      deliveryFee: Number(r.extras?.deliveryFee || 0),
+      deliveryNote: r.extras?.deliveryNote || '',
+      shippingMethod: r.extras?.shippingMethod || 'retirada',
+      shippingCost: Number(r.extras?.shippingCost || 0),
+      shippingPayer: r.extras?.shippingPayer || 'cliente',
+      shippingAdvanced: Boolean(r.extras?.shippingAdvanced),
       createdAt: r.created_at,
     };
   }
@@ -508,6 +526,18 @@
       down_payment_method: s.downPaymentMethod || '',
       installments: Array.isArray(s.installments) ? s.installments : [],
       sale_notes: s.saleNotes || '',
+      extras: {
+        giftWrap: Boolean(s.giftWrap),
+        giftWrapFee: 0,
+        giftType: s.giftType || '',
+        giftCost: Number(s.giftCost || 0),
+        deliveryFee: Number(s.deliveryFee || 0),
+        deliveryNote: s.deliveryNote || '',
+        shippingMethod: s.shippingMethod || 'retirada',
+        shippingCost: Number(s.shippingCost || 0),
+        shippingPayer: s.shippingPayer || 'cliente',
+        shippingAdvanced: Boolean(s.shippingAdvanced),
+      },
       created_at: s.createdAt || new Date().toISOString(),
     };
   }
@@ -536,6 +566,46 @@
     };
   }
 
+  // Caixa: lançamentos manuais (despesas e taxa de prova). TODO NUVEM:
+  // criar tabela `expenses` (id text pk, kind text default 'out',
+  // amount numeric, category text, date date, notes text,
+  // payment_method text, recurring boolean, created_at/updated_at
+  // timestamptz) com RLS igual às outras tabelas da loja, E adicionar
+  // em `sales` a coluna `extras jsonb default '{}'::jsonb`
+  // (embalagem/entrega/envio). Enquanto a
+  // tabela não existe, as despesas ficam salvas LOCALMENTE neste aparelho
+  // (IndexedDB/localStorage) e o app não quebra; quando a tabela existir,
+  // load/save abaixo passam a sincronizar sem mudar o app.
+  function mapExpenseFromRow(r) {
+    return {
+      id: r.id,
+      kind: r.kind === 'in' ? 'in' : 'out',
+      amount: Number(r.amount || 0),
+      category: r.category || 'Outras',
+      date: String(r.date || '').slice(0, 10),
+      notes: r.notes || '',
+      paymentMethod: r.payment_method || '',
+      recurring: Boolean(r.recurring),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at || r.created_at,
+    };
+  }
+
+  function mapExpenseToRow(exp) {
+    return {
+      id: exp.id,
+      kind: exp.kind === 'in' ? 'in' : 'out',
+      amount: Number(exp.amount || 0),
+      category: exp.category || 'Outras',
+      date: String(exp.date || '').slice(0, 10),
+      notes: exp.notes || '',
+      payment_method: exp.paymentMethod || '',
+      recurring: Boolean(exp.recurring),
+      created_at: exp.createdAt || new Date().toISOString(),
+      updated_at: exp.updatedAt || new Date().toISOString(),
+    };
+  }
+
   // ---------- Operações Unificadas (Local + Nuvem) ----------
   async function loadState() {
     const sb = getSupabaseClient();
@@ -558,6 +628,32 @@
     if (rafRes.error) throw rafRes.error;
 
     const settingsRow = setRes.data;
+
+    // Caixa: tenta a tabela `expenses`; se ainda não existir na nuvem,
+    // usa as despesas locais deste aparelho (sem quebrar o app).
+    let expenses = [];
+    let mpFeePercent = '';
+    try {
+      const expRes = await sb.from('expenses').select('*').order('date', { ascending: false });
+      if (!expRes.error && Array.isArray(expRes.data)) {
+        expenses = expRes.data.map(mapExpenseFromRow);
+        try {
+          const local = await loadLocalState();
+          mpFeePercent = local?.settings?.mpFeePercent || '';
+        } catch {}
+      } else {
+        throw expRes.error || new Error('expenses indisponível');
+      }
+    } catch {
+      try {
+        const local = await loadLocalState();
+        expenses = Array.isArray(local?.expenses) ? local.expenses : [];
+        mpFeePercent = local?.settings?.mpFeePercent || '';
+      } catch {
+        expenses = [];
+      }
+    }
+
     return {
       version: 1,
       catalogSeedVersion: 3,
@@ -567,18 +663,47 @@
         birthdayMessage:
           settingsRow?.birthday_message || createEmptyState().settings.birthdayMessage,
         raffleTitle: settingsRow?.raffle_title || 'Sorteio Alle Closet • 20/12/2026 às 16h',
+        mpFeePercent,
       },
       products: (prodRes.data || []).map(mapProductFromRow),
       clients: (cliRes.data || []).map(mapClientFromRow),
       sales: (saleRes.data || []).map(mapSaleFromRow),
+      expenses,
       raffleEntries: (rafRes.data || []).map(mapRaffleFromRow),
       raffleWinner: settingsRow?.raffle_winner || null,
     };
   }
 
   async function saveState(state) {
-    if (!isCloudReady()) {
-      await saveLocalState(state);
+    // Sempre guarda local: é onde vivem as despesas do caixa enquanto a
+    // tabela `expenses` não existe na nuvem (e serve de cópia offline).
+    await saveLocalState(state);
+  }
+
+  async function saveExpense(state, expense) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return { cloud: false };
+    try {
+      const { error } = await sb.from('expenses').upsert(mapExpenseToRow(expense));
+      if (error) throw error;
+      return { cloud: true };
+    } catch {
+      // Sem tabela de caixa na nuvem ainda: fica só local, sem quebrar.
+      return { cloud: false };
+    }
+  }
+
+  async function deleteExpense(state, expenseId) {
+    await saveLocalState(state);
+    const sb = getSupabaseClient();
+    if (!sb) return { cloud: false };
+    try {
+      const { error } = await sb.from('expenses').delete().eq('id', expenseId);
+      if (error) throw error;
+      return { cloud: true };
+    } catch {
+      return { cloud: false };
     }
   }
 
@@ -618,13 +743,18 @@
     await saveLocalState(state);
     const sb = getSupabaseClient();
     if (!sb) return;
-    const ops = [sb.from('sales').upsert(mapSaleToRow(sale))];
-    if (updatedProduct) {
-      ops.push(sb.from('products').upsert(mapProductToRow(updatedProduct)));
+    let saleRes = await sb.from('sales').upsert(mapSaleToRow(sale));
+    if (saleRes.error && /extras/.test(String(saleRes.error.message || ''))) {
+      // Coluna extras ainda não criada na nuvem: salva a venda sem os
+      // campos novos (ficam guardados localmente) em vez de quebrar.
+      const row = mapSaleToRow(sale);
+      delete row.extras;
+      saleRes = await sb.from('sales').upsert(row);
     }
-    const results = await Promise.all(ops);
-    for (const res of results) {
-      if (res.error) throw res.error;
+    if (saleRes.error) throw saleRes.error;
+    if (updatedProduct) {
+      const prodRes = await sb.from('products').upsert(mapProductToRow(updatedProduct));
+      if (prodRes.error) throw prodRes.error;
     }
   }
 
@@ -757,6 +887,11 @@
             reject(new Error('Arquivo de backup inválido.'));
             return;
           }
+          // Backup inclui o caixa (expenses) quando presente; backup antigo
+          // sem caixa continua válido.
+          if (!Array.isArray(parsed.expenses)) parsed.expenses = [];
+          if (!parsed.settings) parsed.settings = createEmptyState().settings;
+          if (parsed.settings.mpFeePercent === undefined) parsed.settings.mpFeePercent = '';
           resolve(parsed);
         } catch {
           reject(new Error('Não foi possível ler o arquivo JSON.'));
@@ -787,6 +922,8 @@
     deleteClient,
     saveSale,
     deleteSale,
+    saveExpense,
+    deleteExpense,
     saveRaffleEntry,
     deleteRaffleEntry,
     saveSettings,

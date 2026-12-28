@@ -21,6 +21,7 @@
       <button class="nav-btn active" data-view="stock">👗 Estoque</button>
       <button class="nav-btn" data-view="clients">👩 Clientes</button>
       <button class="nav-btn" data-view="sales">🛍️ Vendas</button>
+      <button class="nav-btn" data-view="cash">💰 Caixa</button>
       <button class="nav-btn" data-view="raffle">🎟️ Sorteio</button>
     </nav>
 
@@ -207,6 +208,65 @@
       </div>
     </section>
 
+    <!-- CAIXA -->
+    <section id="view-cash" class="view">
+      <div class="section-header">
+        <div>
+          <h2>Caixa</h2>
+          <p>Entradas das vendas entram sozinhas. Você só lança as despesas (luz, fornecedor, taxa do cartão, alimentação e gasolina) e a taxa de prova quando a cliente não ficar com a peça.</p>
+        </div>
+        <span style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-soft" id="btn-new-proof-fee">👗 Taxa de prova R$ 10</button>
+          <button class="btn btn-primary" id="btn-new-expense">+ Nova Despesa</button>
+        </span>
+      </div>
+
+      <div class="kpi-grid cash-kpi-grid" id="cash-kpis"></div>
+
+      <div class="home-grid cash-grid">
+        <div class="card">
+          <h3 class="card-title">📥 Entradas do mês por forma</h3>
+          <div id="cash-methods"></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">🧾 Entradas do mês por tipo</h3>
+          <div id="cash-components"></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">📤 Despesas do mês por categoria</h3>
+          <div id="cash-categories"></div>
+        </div>
+      </div>
+
+      <div class="card cash-mp-card">
+        <h3 class="card-title">💳 Taxa do cartão Mercado Pago (estimativa)</h3>
+        <p class="row-meta cash-note">
+          Se você já lança a taxa como despesa, <strong>não desconte de novo</strong>.
+          Esta estimativa é só para enxergar o tamanho da taxa — ela <strong>não entra no saldo</strong>.
+        </p>
+        <div class="cash-mp-row">
+          <label>Taxa estimada (% sobre vendas no cartão)
+            <input type="text" id="cash-mp-percent" class="input" inputmode="decimal" placeholder="Ex: 4,99" />
+          </label>
+          <button type="button" class="btn btn-soft" id="btn-save-mp-percent">Salvar %</button>
+        </div>
+        <div id="cash-mp-estimate" class="cash-mp-estimate"></div>
+      </div>
+
+      <div class="tabs" id="cash-tabs" style="margin-top:16px;">
+        <button class="tab-btn" data-cash-filter="today">Hoje</button>
+        <button class="tab-btn active" data-cash-filter="month">Este mês</button>
+        <button class="tab-btn" data-cash-filter="all">Todas</button>
+      </div>
+      <input type="search" class="input sales-search" id="cash-search" placeholder="🔎 Buscar movimentação (cliente, peça, categoria...)" autocomplete="off" />
+
+      <div class="card">
+        <h3 class="card-title">Movimentações</h3>
+        <p class="row-meta cash-note">Entradas de venda são automáticas (não precisa lançar). Lançamentos manuais (despesa e taxa de prova) podem ser editados ou excluídos aqui.</p>
+        <div id="cash-list" class="list-stack"></div>
+      </div>
+    </section>
+
     <!-- SORTEIO -->
     <section id="view-raffle" class="view">
       <div class="section-header">
@@ -252,6 +312,7 @@
     <button class="nav-btn active" data-view="stock"><span class="ico">👗</span>Estoque</button>
     <button class="nav-btn" data-view="clients"><span class="ico">👩</span>Clientes</button>
     <button class="nav-btn" data-view="sales"><span class="ico">🛍️</span>Vendas</button>
+    <button class="nav-btn" data-view="cash"><span class="ico">💰</span>Caixa</button>
     <button class="nav-btn" data-view="raffle"><span class="ico">🎟️</span>Sorteio</button>
   </nav>
 
@@ -421,6 +482,67 @@
           </div>
         </div>
 
+
+        <div class="installment-box" style="display:flex;">
+          <div class="row-meta" style="color:var(--accent);font-weight:700;">🎁 Embalagem, entrega e envio (opcional)</div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" id="sale-gift-wrap" /> 🎁 Embalar para presente <small>(grátis)</small>
+              </label>
+              <label style="margin-top:10px;">Brinde <small>(sem custo para a cliente)</small></label>
+              <select id="sale-gift-type" class="select">
+                <option value="">Nenhum</option>
+                <option value="brinco">Brinco</option>
+                <option value="bombom">Bombom Garoto</option>
+                <option value="bis">Bis</option>
+                <option value="piranha">Piranha (presilha de cabelo)</option>
+                <option value="outro">Outro</option>
+              </select>
+              <input type="number" id="sale-gift-cost" class="input" step="0.01" min="0" value="0" aria-label="Custo do brinde para a loja (R$)" style="margin-top:6px;" />
+              <small class="row-meta">Custo do brinde p/ a loja (R$, opcional) — se preencher, entra como despesa “Brindes” no caixa</small>
+            </div>
+            <div class="form-group">
+              <label>Taxa de entrega própria (R$)</label>
+              <input type="number" id="sale-delivery-fee" class="input" step="0.01" min="0" value="0" />
+              <span style="display:flex;gap:6px;margin-top:6px;">
+                <button type="button" class="btn btn-soft btn-sm" data-delivery-fee="0">Sem taxa</button>
+                <button type="button" class="btn btn-soft btn-sm" data-delivery-fee="10">R$ 10</button>
+                <button type="button" class="btn btn-soft btn-sm" data-delivery-fee="15">R$ 15</button>
+              </span>
+              <small class="row-meta">Bairros distantes: zona sul, zona oeste e Santana</small>
+            </div>
+            <div class="form-group">
+              <label>Bairro / observação da entrega <small>(opcional)</small></label>
+              <input type="text" id="sale-delivery-note" class="input" placeholder="Ex: Santana, zona sul..." />
+            </div>
+            <div class="form-group">
+              <label>Envio</label>
+              <select id="sale-shipping-method" class="select">
+                <option value="retirada">Retirada na loja</option>
+                <option value="propria">Entrega própria</option>
+                <option value="uber99">Uber ou 99 (cliente paga)</option>
+                <option value="onibus">Ônibus ou alternativo</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Custo do envio (R$) <small>(Uber/99/ônibus)</small></label>
+              <input type="number" id="sale-shipping-cost" class="input" step="0.01" min="0" value="0" />
+            </div>
+            <div class="form-group">
+              <label>Quem paga o envio</label>
+              <select id="sale-shipping-payer" class="select">
+                <option value="cliente">Cliente</option>
+                <option value="loja">Loja</option>
+              </select>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:8px;">
+                <input type="checkbox" id="sale-shipping-advanced" /> Loja adiantou (cliente reembolsa na venda)
+              </label>
+            </div>
+          </div>
+          <p class="row-meta" id="sale-shipping-note" style="margin:0;"></p>
+        </div>
+
         <div id="sale-installment-box" class="installment-box" style="display:none;">
           <div class="row-meta" style="color:var(--accent);font-weight:700;">
             💳 Parcelamento para cliente especial (edite datas ou valores se precisar)
@@ -462,6 +584,66 @@
       <div class="modal-foot">
         <button type="button" class="btn btn-soft" data-close-modal="modal-sale">Cancelar</button>
         <button type="submit" form="form-sale" class="btn btn-primary">Confirmar Venda</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: DESPESA DO CAIXA -->
+  <div class="modal-backdrop" id="modal-expense">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-expense-title">Nova Despesa</h3>
+        <button class="btn btn-soft btn-sm" data-close-modal="modal-expense">✕</button>
+      </div>
+      <form id="form-expense" class="modal-body">
+        <input type="hidden" id="exp-id" />
+        <input type="hidden" id="exp-kind" value="out" />
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Valor (R$) *</label>
+            <input type="text" id="exp-amount" class="input" inputmode="decimal" required placeholder="Ex: 85,00" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label>Categoria *</label>
+            <select id="exp-category" class="select" required>
+              <option value="Luz">💡 Luz</option>
+              <option value="Fornecedor">📦 Fornecedor</option>
+              <option value="Taxa cartão Mercado Pago">💳 Taxa cartão Mercado Pago</option>
+              <option value="Alimentação">🍽️ Alimentação</option>
+              <option value="Gasolina/Entregas">⛽ Gasolina/Entregas</option>
+              <option value="Outras">🧾 Outras</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Data *</label>
+            <input type="date" id="exp-date" class="input" required />
+          </div>
+          <div class="form-group">
+            <label>Forma de pagamento <small>(opcional)</small></label>
+            <select id="exp-payment" class="select">
+              <option value="">Não informar</option>
+              <option value="Pix">Pix</option>
+              <option value="Dinheiro">Dinheiro</option>
+              <option value="Cartão de Débito">Cartão de Débito</option>
+              <option value="Cartão de Crédito">Cartão de Crédito</option>
+              <option value="Boleto">Boleto</option>
+            </select>
+          </div>
+          <div class="form-group full">
+            <label>Observação <small>(opcional, curtinha)</small></label>
+            <input type="text" id="exp-notes" class="input" placeholder="Ex: conta de luz de dezembro" />
+          </div>
+          <div class="form-group full" id="exp-recurring-row">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--ink);">
+              <input type="checkbox" id="exp-recurring" />
+              <span>Repete todo mês <small>(só marcação — ex.: luz. Não lança sozinho.)</small></span>
+            </label>
+          </div>
+        </div>
+      </form>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-soft" data-close-modal="modal-expense">Cancelar</button>
+        <button type="submit" form="form-expense" class="btn btn-primary" id="btn-save-expense">Salvar Despesa</button>
       </div>
     </div>
   </div>

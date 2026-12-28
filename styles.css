@@ -1132,3 +1132,44 @@ html, body {
   border-top: 1px dashed var(--border);
   padding: 12px;
 }
+
+/* ---------- Caixa ---------- */
+.cash-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cash-pos { color: var(--ok-text); }
+.cash-neg { color: var(--err-text); }
+.cash-grid { margin-bottom: 16px; }
+.cash-note { margin: 0 0 10px; }
+.cash-bar-row {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--border);
+}
+.cash-bar-row:last-child { border-bottom: none; }
+.cash-cat-row { padding: 2px 0 8px; }
+.cash-cat-row .cash-bar-row { border-bottom: none; padding-bottom: 4px; }
+.cash-bar {
+  height: 9px; border-radius: 999px; background: var(--surface-soft);
+  border: 1px solid var(--border); overflow: hidden;
+}
+.cash-bar span {
+  display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #c98a94, var(--blush-deep));
+}
+.cash-mp-card { margin-bottom: 4px; }
+.cash-mp-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.cash-mp-row label { flex: 1 1 220px; font-weight: 600; font-size: 0.88rem; }
+.cash-mp-row .input { margin-top: 5px; width: 100%; }
+.cash-mp-estimate { margin-top: 10px; }
+.cash-row { align-items: flex-start; }
+.cash-row-side {
+  display: flex; flex-direction: column; align-items: flex-end;
+  gap: 6px; white-space: nowrap;
+}
+.cash-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 760px) {
+  .cash-kpi-grid { grid-template-columns: 1fr; }
+  .cash-grid { grid-template-columns: 1fr; }
+  .mobile-nav .nav-btn { padding: 6px 4px; font-size: 0.64rem; }
+  .cash-row { flex-direction: column; }
+  .cash-row-side { align-items: flex-start; }
+  .cash-actions { justify-content: flex-start; }
+}

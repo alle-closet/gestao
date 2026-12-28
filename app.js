@@ -8,6 +8,8 @@
   let activeSalesTab = 'all';
   let activeSalesPane = 'receber';
   let salesSearchTerm = '';
+  let activeCashFilter = 'month';
+  let cashSearchTerm = '';
   const expandedSales = new Set();
   let currentPhotoData = '';
 
@@ -896,6 +898,7 @@
           open
             ? `<div class="sale-compact-detail">
                 <div class="row-meta">${formatDateShort(s.createdAt)} • ${escapeHtml(s.payment)}${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)}` : ''}</div>
+                ${saleExtrasLabel(s) ? `<div class="row-meta">${escapeHtml(saleExtrasLabel(s))}</div>` : ''}
                 ${saleInstallmentsHtml(s, fin, todayStr, 'historico', false)}
                 <div class="row-actions" style="margin-top:10px;">
                   <button class="btn btn-danger btn-sm" data-cancel-sale="${s.id}" title="Estornar venda e devolver ao estoque">Estornar</button>
@@ -907,6 +910,530 @@
     `;
       })
       .join('');
+  }
+
+
+  // ----- Embalagem / entrega / envio na venda -----
+  // Vendas antigas não têm esses campos: tudo vira 0/retirada.
+  const SHIPPING_LABELS = {
+    retirada: 'Retirada na loja',
+    propria: 'Entrega própria',
+    uber99: 'Uber ou 99',
+    onibus: 'Ônibus ou alternativo',
+  };
+  const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+  function saleExtras(sale) {
+    const s = sale || {};
+    return {
+      giftWrap: Boolean(s.giftWrap),
+      giftWrapFee: 0, // embalagem para presente nunca é cobrada
+      giftType: ['brinco', 'bombom', 'bis', 'piranha', 'outro'].includes(s.giftType) ? s.giftType : '',
+      giftCost: Math.max(0, round2(s.giftCost)),
+      deliveryFee: Math.max(0, round2(s.deliveryFee)),
+      deliveryNote: String(s.deliveryNote || ''),
+      shippingMethod: SHIPPING_LABELS[s.shippingMethod] ? s.shippingMethod : 'retirada',
+      shippingCost: Math.max(0, round2(s.shippingCost)),
+      shippingPayer: s.shippingPayer === 'loja' ? 'loja' : 'cliente',
+      shippingAdvanced: Boolean(s.shippingAdvanced),
+    };
+  }
+
+  // Componentes do total da venda. O reembolso do envio adiantado entra
+  // no total; envio pago direto pela cliente NÃO entra (só registro).
+  function saleComponents(sale) {
+    const ex = saleExtras(sale);
+    const gift = 0; // embalagem grátis, fora do total
+    const delivery = ex.deliveryFee;
+    const shippingRefund =
+      ex.shippingAdvanced && ex.shippingPayer === 'cliente' ? ex.shippingCost : 0;
+    const total = round2(sale?.total);
+    const productByQty = round2((Number(sale?.qty) || 1) * (Number(sale?.unitPrice) || 0));
+    const product =
+      total > 0 ? Math.max(0, round2(total - gift - delivery - shippingRefund)) : productByQty;
+    return [
+      { key: 'produto', label: 'Produto', amount: product },
+      { key: 'embalagem', label: 'Embalagem presente', amount: gift },
+      { key: 'entrega', label: 'Taxa de entrega', amount: delivery },
+      { key: 'reembolso-envio', label: 'Reembolso de envio', amount: shippingRefund },
+    ].filter((c) => c.amount > 0);
+  }
+
+  // Rateia um pagamento (entrada/parcela) entre os componentes, em
+  // centavos, somando exatamente o valor pago.
+  function allocatePayment(amount, components) {
+    const totalCents = components.reduce((s, c) => s + Math.round(c.amount * 100), 0);
+    const payCents = Math.round((Number(amount) || 0) * 100);
+    if (!totalCents || !payCents) return [];
+    let allocated = 0;
+    return components
+      .map((c, idx) => {
+        const cents =
+          idx === components.length - 1
+            ? payCents - allocated
+            : Math.round((payCents * Math.round(c.amount * 100)) / totalCents);
+        allocated += cents;
+        return { ...c, amount: cents / 100 };
+      })
+      .filter((c) => c.amount > 0);
+  }
+
+  function saleExtrasLabel(sale) {
+    const ex = saleExtras(sale);
+    const parts = [];
+    if (ex.giftWrap) parts.push('🎁 Embalar para presente (grátis)');
+    if (ex.giftType)
+      parts.push(
+        `🎀 Brinde: ${{ brinco: 'brinco', bombom: 'bombom Garoto', bis: 'Bis', piranha: 'piranha (presilha)', outro: 'outro' }[ex.giftType]}${ex.giftCost > 0 ? ` (custo loja ${formatMoney(ex.giftCost)})` : ''}`
+      );
+    if (ex.deliveryFee > 0)
+      parts.push(`🛵 Entrega ${formatMoney(ex.deliveryFee)}${ex.deliveryNote ? ` (${ex.deliveryNote})` : ''}`);
+    if (ex.shippingMethod !== 'retirada' && ex.shippingMethod !== 'propria') {
+      const who = ex.shippingAdvanced
+        ? 'loja adiantou, cliente reembolsa'
+        : ex.shippingPayer === 'loja'
+          ? 'loja paga'
+          : 'cliente paga direto';
+      parts.push(
+        `📦 ${SHIPPING_LABELS[ex.shippingMethod]}${ex.shippingCost > 0 ? ` ${formatMoney(ex.shippingCost)}` : ''} — ${who}`
+      );
+    } else if (ex.shippingMethod === 'propria' && !(ex.deliveryFee > 0)) {
+      parts.push(`🛵 Entrega própria${ex.deliveryNote ? ` (${ex.deliveryNote})` : ''}`);
+    }
+    return parts.join(' • ');
+  }
+
+  // ---------- Caixa ----------
+  // Entradas são DERIVADAS das vendas (nunca lançadas à mão, para não
+  // duplicar): venda à vista entra na data da venda; entrada do crediário
+  // na data da venda; parcela paga entra na data paidAt. Parcela aberta
+  // NÃO entra. Saídas são só as despesas manuais de state.expenses.
+  const EXPENSE_CATEGORIES = [
+    'Luz',
+    'Fornecedor',
+    'Taxa cartão Mercado Pago',
+    'Alimentação',
+    'Gasolina/Entregas',
+    'Outras',
+  ];
+  const INCOME_CATEGORIES = ['Taxa de prova', 'Outras entradas'];
+  const INCOME_ICONS = { 'Taxa de prova': '👗', 'Outras entradas': '📥' };
+  const EXPENSE_ICONS = {
+    Luz: '💡',
+    Fornecedor: '📦',
+    'Taxa cartão Mercado Pago': '💳',
+    'Alimentação': '🍽️',
+    'Gasolina/Entregas': '⛽',
+    Outras: '🧾',
+  };
+
+  function ensureCashState() {
+    if (!Array.isArray(state.expenses)) state.expenses = [];
+    if (!state.settings) state.settings = {};
+    if (state.settings.mpFeePercent === undefined) state.settings.mpFeePercent = '';
+  }
+
+  function cashMethodGroup(method) {
+    const m = String(method || '').toLowerCase();
+    if (m.includes('pix')) return 'Pix';
+    if (m.includes('dinheiro')) return 'Dinheiro';
+    if (m.includes('cart') || m.includes('link')) return 'Cartão';
+    if (m.includes('credi')) return 'Crediário recebido';
+    return 'Outros';
+  }
+
+  function saleDateISO(sale) {
+    const d = new Date(sale.createdAt);
+    return Number.isNaN(d.getTime()) ? '' : toLocalISODate(d);
+  }
+
+  function saleCashEntries(sale) {
+    const entries = [];
+    const saleDate = saleDateISO(sale);
+    const list = Array.isArray(sale.installments) ? sale.installments : [];
+    const who = sale.clientName ? ` • ${sale.clientName}` : '';
+    const components = saleComponents(sale);
+    const payments = [];
+    if (list.length === 0) {
+      payments.push({
+        amount: Number(sale.total || 0),
+        date: saleDate,
+        method: cashMethodGroup(sale.payment),
+        methodLabel: sale.payment || 'Pix',
+        prefix: 'Venda',
+      });
+    } else {
+      const down = Number(sale.downPayment || 0);
+      if (down > 0)
+        payments.push({
+          amount: down,
+          date: saleDate,
+          method: cashMethodGroup(sale.downPaymentMethod || 'Pix'),
+          methodLabel: sale.downPaymentMethod || 'Pix',
+          prefix: 'Entrada crediário',
+        });
+      list.filter((i) => i.paid).forEach((inst) =>
+        payments.push({
+          amount: Number(inst.amount || 0),
+          date: String(inst.paidAt || inst.dueDate || saleDate || '').slice(0, 10),
+          method: 'Crediário recebido',
+          methodLabel: 'Crediário recebido',
+          prefix: `Parcela ${inst.number}/${list.length}`,
+        })
+      );
+    }
+    payments.forEach((pay, payIdx) => {
+      if (!(pay.amount > 0) || !pay.date) return;
+      allocatePayment(pay.amount, components).forEach((comp) => {
+        entries.push({
+          id: `cash_${sale.id}_${payIdx}_${comp.key}`,
+          kind: 'in',
+          source: 'sale',
+          component: comp.label,
+          date: pay.date,
+          amount: comp.amount,
+          method: pay.method,
+          methodLabel: pay.methodLabel,
+          title:
+            comp.key === 'produto'
+              ? `${pay.prefix}: ${sale.productName || 'Peça'}${sale.variantLabel ? ` (${sale.variantLabel})` : ''}`
+              : `${comp.label}: ${sale.productName || 'Peça'}`,
+          detail: `${pay.methodLabel}${who}`,
+        });
+      });
+    });
+    // Envio Uber/99/ônibus: cliente pagando direto NÃO passa pelo caixa.
+    // Se a loja adiantou ou paga, sai do caixa aqui (derivada da venda:
+    // estornar a venda desfaz a saída junto). O reembolso, quando há,
+    // já entrou como componente do total acima — sem duplicar.
+    const ex = saleExtras(sale);
+    if (ex.giftType && ex.giftCost > 0 && saleDate) {
+      entries.push({
+        id: `cash_giftcost_${sale.id}`,
+        kind: 'out',
+        source: 'sale',
+        component: 'Brindes',
+        category: 'Brindes',
+        date: saleDate,
+        amount: ex.giftCost,
+        method: '',
+        title: `🎀 Brinde (${{ brinco: 'brinco', bombom: 'bombom Garoto', bis: 'Bis', piranha: 'piranha (presilha)', outro: 'outro' }[ex.giftType]}): ${sale.productName || 'Peça'}`,
+        detail: `Custo do brinde para a loja${who}`,
+      });
+    }
+    if (
+      ex.shippingCost > 0 &&
+      saleDate &&
+      (ex.shippingMethod === 'uber99' || ex.shippingMethod === 'onibus') &&
+      (ex.shippingAdvanced || ex.shippingPayer === 'loja')
+    ) {
+      entries.push({
+        id: `cash_shipout_${sale.id}`,
+        kind: 'out',
+        source: 'sale',
+        component: 'Envio',
+        category: ex.shippingMethod === 'uber99' ? 'Envio Uber/99' : 'Envio ônibus/alternativo',
+        date: saleDate,
+        amount: ex.shippingCost,
+        method: '',
+        title: `📦 ${SHIPPING_LABELS[ex.shippingMethod]}: ${sale.productName || 'Peça'}`,
+        detail: ex.shippingAdvanced
+          ? `Loja adiantou — reembolso no total da venda${who}`
+          : `Envio por conta da loja${who}`,
+      });
+    }
+    return entries;
+  }
+
+  function cashMovements() {
+    ensureCashState();
+    const ins = (state.sales || []).flatMap(saleCashEntries);
+    const manual = state.expenses.map((exp) => {
+      const isIn = exp.kind === 'in';
+      const category = isIn
+        ? INCOME_CATEGORIES.includes(exp.category)
+          ? exp.category
+          : 'Outras entradas'
+        : EXPENSE_CATEGORIES.includes(exp.category)
+          ? exp.category
+          : 'Outras';
+      return {
+        id: exp.id,
+        kind: isIn ? 'in' : 'out',
+        source: 'manual',
+        component: isIn ? category : undefined,
+        date: String(exp.date || '').slice(0, 10),
+        amount: Number(exp.amount || 0),
+        method: isIn ? cashMethodGroup(exp.paymentMethod || 'Pix') : exp.paymentMethod || '',
+        category,
+        title: `${(isIn ? INCOME_ICONS : EXPENSE_ICONS)[category] || '🧾'} ${category}`,
+        detail: [exp.notes, exp.paymentMethod, exp.recurring ? '🔁 todo mês' : '']
+          .filter(Boolean)
+          .join(' • '),
+        expense: exp,
+      };
+    });
+    return [...ins, ...manual]
+      .filter((m) => m.date && m.amount > 0)
+      .sort((a, b) => (a.date === b.date ? String(b.id).localeCompare(String(a.id)) : a.date < b.date ? 1 : -1));
+  }
+
+  function cashSummary(movements, predicate) {
+    let entered = 0;
+    let left = 0;
+    movements.filter(predicate).forEach((m) => {
+      if (m.kind === 'in') entered += m.amount;
+      else left += m.amount;
+    });
+    return { entered, left, balance: entered - left };
+  }
+
+  function parseMoneyBR(value) {
+    const raw = String(value || '').trim().replace(/[R$\s]/g, '');
+    if (!raw) return NaN;
+    const normalized = raw.includes(',')
+      ? raw.replace(/\./g, '').replace(',', '.')
+      : raw;
+    const n = Number(normalized);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+  }
+
+  function maskMoneyInput(input) {
+    const digits = String(input.value || '').replace(/\D/g, '').slice(0, 12);
+    if (!digits) {
+      input.value = '';
+      return;
+    }
+    const cents = parseInt(digits, 10);
+    input.value = (cents / 100).toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+
+  function openExpenseModal(expenseId = null, prefill = null) {
+    ensureCashState();
+    const exp = expenseId ? state.expenses.find((e) => e.id === expenseId) : null;
+    const data = exp || prefill || {};
+    const kind = data.kind === 'in' ? 'in' : 'out';
+    const cats = kind === 'in' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    const icons = kind === 'in' ? INCOME_ICONS : EXPENSE_ICONS;
+    $('modal-expense-title').textContent = exp
+      ? kind === 'in'
+        ? 'Editar Entrada'
+        : 'Editar Despesa'
+      : kind === 'in'
+        ? 'Taxa de prova (não comprou)'
+        : 'Nova Despesa';
+    $('btn-save-expense').textContent = kind === 'in' ? 'Salvar Entrada' : 'Salvar Despesa';
+    $('exp-id').value = exp ? exp.id : '';
+    $('exp-kind').value = kind;
+    $('exp-amount').value = data.amount
+      ? Number(data.amount).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : '';
+    $('exp-category').innerHTML = cats
+      .map((c) => `<option value="${escapeHtml(c)}">${icons[c] || ''} ${escapeHtml(c)}</option>`)
+      .join('');
+    $('exp-category').value = cats.includes(data.category) ? data.category : cats[0];
+    $('exp-date').value = data.date || toLocalISODate();
+    $('exp-payment').value = data.paymentMethod || (kind === 'in' ? 'Pix' : '');
+    $('exp-notes').value = data.notes || '';
+    $('exp-notes').placeholder =
+      kind === 'in' ? 'Ex: cliente Maria — provou em casa e não ficou' : 'Ex: conta de luz de dezembro';
+    $('exp-recurring').checked = Boolean(data.recurring);
+    $('exp-recurring-row').style.display = kind === 'in' ? 'none' : '';
+    openModal('modal-expense');
+    setTimeout(() => $('exp-amount').focus(), 60);
+  }
+
+  async function saveExpenseForm(e) {
+    e.preventDefault();
+    ensureCashState();
+    const amount = parseMoneyBR($('exp-amount').value);
+    const kind = $('exp-kind').value === 'in' ? 'in' : 'out';
+    const category = $('exp-category').value;
+    const date = $('exp-date').value;
+    if (!(amount > 0)) {
+      showToast('Informe um valor maior que zero.');
+      $('exp-amount').focus();
+      return;
+    }
+    if (!(kind === 'in' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(category)) {
+      showToast(kind === 'in' ? 'Escolha a categoria da entrada.' : 'Escolha a categoria da despesa.');
+      return;
+    }
+    if (!date) {
+      showToast('Informe a data da despesa.');
+      return;
+    }
+    const id = $('exp-id').value;
+    const existing = id ? state.expenses.find((x) => x.id === id) : null;
+    const expense = {
+      id: existing ? existing.id : uid('exp'),
+      amount,
+      category,
+      date,
+      kind,
+      notes: $('exp-notes').value.trim(),
+      paymentMethod: $('exp-payment').value || '',
+      recurring: kind === 'in' ? false : $('exp-recurring').checked,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    if (existing) {
+      state.expenses = state.expenses.map((x) => (x.id === expense.id ? expense : x));
+    } else {
+      state.expenses = [expense, ...state.expenses];
+    }
+    try {
+      if (window.AlleStorage.saveExpense) await window.AlleStorage.saveExpense(state, expense);
+      else await persist();
+    } catch {
+      // Despesa já está no estado local; nuvem do caixa é TODO (ver relatório).
+      await persist().catch(() => {});
+    }
+    closeModal('modal-expense');
+    renderAll();
+    showToast(kind === 'in' ? (existing ? 'Entrada atualizada!' : 'Taxa de prova lançada no caixa!') : existing ? 'Despesa atualizada!' : 'Despesa lançada no caixa!');
+  }
+
+  function renderCash() {
+    if (!$('view-cash') || !state) return;
+    ensureCashState();
+    const todayStr = toLocalISODate();
+    const monthStr = todayStr.slice(0, 7);
+    const movements = cashMovements();
+    const today = cashSummary(movements, (m) => m.date === todayStr);
+    const month = cashSummary(movements, (m) => m.date.slice(0, 7) === monthStr);
+    let pending = 0;
+    (state.sales || []).forEach((s) => {
+      pending += getSaleFinancials(s).pendingAmount;
+    });
+
+    const balanceClass = (v) => (v < 0 ? 'cash-neg' : 'cash-pos');
+    $('cash-kpis').innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Hoje</div>
+        <div class="kpi-value ${balanceClass(today.balance)}">${formatMoney(today.balance)}</div>
+        <div class="kpi-sub">Entrou ${formatMoney(today.entered)} • Saiu ${formatMoney(today.left)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Este mês</div>
+        <div class="kpi-value ${balanceClass(month.balance)}">${formatMoney(month.balance)}</div>
+        <div class="kpi-sub">Entrou ${formatMoney(month.entered)} • Saiu ${formatMoney(month.left)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">A receber (crediário)</div>
+        <div class="kpi-value" style="color:${pending > 0 ? 'var(--warn-text)' : 'var(--ok-text)'};">${formatMoney(pending)}</div>
+        <div class="kpi-sub">Ainda não entrou no caixa</div>
+      </div>
+    `;
+
+    // Entradas do mês por forma
+    const byMethod = {};
+    movements
+      .filter((m) => m.kind === 'in' && m.date.slice(0, 7) === monthStr)
+      .forEach((m) => {
+        byMethod[m.method] = (byMethod[m.method] || 0) + m.amount;
+      });
+    const methodOrder = ['Pix', 'Dinheiro', 'Cartão', 'Crediário recebido', 'Outros'];
+    const methodRows = methodOrder.filter((k) => byMethod[k] > 0);
+    $('cash-methods').innerHTML = methodRows.length
+      ? methodRows
+          .map(
+            (k) => `<div class="cash-bar-row"><span>${escapeHtml(k)}</span><strong class="cash-pos">${formatMoney(byMethod[k])}</strong></div>`
+          )
+          .join('')
+      : '<div class="empty-state">Nenhuma entrada neste mês ainda.</div>';
+
+    // Entradas do mês por tipo (produto, embalagem, entrega, prova...)
+    const byComponent = {};
+    movements
+      .filter((m) => m.kind === 'in' && m.date.slice(0, 7) === monthStr)
+      .forEach((m) => {
+        const key = m.component || 'Produto';
+        byComponent[key] = (byComponent[key] || 0) + m.amount;
+      });
+    const compOrder = ['Produto', 'Embalagem presente', 'Taxa de entrega', 'Taxa de prova', 'Reembolso de envio', 'Outras entradas'];
+    const compRows = compOrder.filter((c) => byComponent[c] > 0);
+    $('cash-components').innerHTML = compRows.length
+      ? compRows
+          .map(
+            (c) => `<div class="cash-bar-row"><span>${escapeHtml(c)}</span><strong class="cash-pos">${formatMoney(byComponent[c])}</strong></div>`
+          )
+          .join('')
+      : '<div class="empty-state">Nenhuma entrada neste mês ainda.</div>';
+
+    // Despesas do mês por categoria (barras) — inclui envio adiantado
+    const byCategory = {};
+    movements
+      .filter((m) => m.kind === 'out' && m.date.slice(0, 7) === monthStr)
+      .forEach((m) => {
+        const cat = m.category || 'Outras';
+        byCategory[cat] = (byCategory[cat] || 0) + m.amount;
+      });
+    const catRows = Object.keys(byCategory).filter((c) => byCategory[c] > 0).sort(
+      (a, b) => byCategory[b] - byCategory[a]
+    );
+    const maxCat = catRows.length ? byCategory[catRows[0]] : 0;
+    $('cash-categories').innerHTML = catRows.length
+      ? catRows
+          .map(
+            (c) => `
+            <div class="cash-cat-row">
+              <div class="cash-bar-row"><span>${EXPENSE_ICONS[c] || '📦'} ${escapeHtml(c)}</span><strong class="cash-neg">${formatMoney(byCategory[c])}</strong></div>
+              <div class="cash-bar"><span style="width:${maxCat ? Math.max(4, Math.round((byCategory[c] / maxCat) * 100)) : 0}%"></span></div>
+            </div>`
+          )
+          .join('')
+      : '<div class="empty-state">Nenhuma despesa lançada neste mês.</div>';
+
+    // Estimativa taxa Mercado Pago (separada, fora do saldo)
+    const pctRaw = String(state.settings.mpFeePercent || '');
+    if (document.activeElement !== $('cash-mp-percent')) $('cash-mp-percent').value = pctRaw;
+    const pct = parseMoneyBR(pctRaw);
+    const cardMonth = byMethod['Cartão'] || 0;
+    $('cash-mp-estimate').innerHTML =
+      pct > 0
+        ? `Vendas no cartão neste mês: <strong>${formatMoney(cardMonth)}</strong> • Taxa estimada de ${escapeHtml(pctRaw)}%: <strong>${formatMoney((cardMonth * pct) / 100)}</strong> <span class="row-meta">(estimativa, fora do saldo)</span>`
+        : '<span class="row-meta">Informe o % da taxa para ver a estimativa do mês.</span>';
+
+    // Lista filtrada
+    document.querySelectorAll('[data-cash-filter]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.cashFilter === activeCashFilter);
+    });
+    const term = normalizeSearch(cashSearchTerm.trim());
+    const filtered = movements.filter((m) => {
+      if (activeCashFilter === 'today' && m.date !== todayStr) return false;
+      if (activeCashFilter === 'month' && m.date.slice(0, 7) !== monthStr) return false;
+      if (!term) return true;
+      return normalizeSearch(`${m.title} ${m.detail} ${m.category || ''} ${m.method || ''}`).includes(term);
+    });
+    $('cash-list').innerHTML = filtered.length
+      ? filtered
+          .map(
+            (m) => `
+          <div class="row-card cash-row">
+            <div class="row-main">
+              <strong>${escapeHtml(m.title)}</strong>
+              <span class="row-meta">${formatISODateBR(m.date)}${m.detail ? ` • ${escapeHtml(m.detail)}` : ''}</span>
+            </div>
+            <div class="cash-row-side">
+              <strong class="${m.kind === 'in' ? 'cash-pos' : 'cash-neg'}">${m.kind === 'in' ? '+' : '−'} ${formatMoney(m.amount)}</strong>
+              ${
+                m.source === 'manual'
+                  ? `<span class="row-actions cash-actions">
+                       <button class="btn btn-soft btn-sm" data-edit-expense="${m.id}">Editar</button>
+                       ${m.kind === 'out' ? `<button class="btn btn-soft btn-sm" data-repeat-expense="${m.id}" title="Lançar de novo">Repetir</button>` : ''}
+                       <button class="btn btn-danger btn-sm" data-delete-expense="${m.id}">Excluir</button>
+                     </span>`
+                  : '<span class="badge badge-soft">automática</span>'
+              }
+            </div>
+          </div>`
+          )
+          .join('')
+      : '<div class="empty-state">Nenhuma movimentação neste filtro.</div>';
   }
 
   // ---------- Render: Sorteio ----------
@@ -967,6 +1494,7 @@
     renderStock();
     renderClients();
     renderSales();
+    renderCash();
     renderRaffle();
   }
 
@@ -1193,10 +1721,56 @@
     return $('sale-payment').value === 'Parcelado na Loja';
   }
 
-  function rebuildInstallmentsPreview() {
+
+  function readSaleExtrasFromForm() {
+    const method = $('sale-shipping-method').value;
+    const payer = $('sale-shipping-payer').value === 'loja' ? 'loja' : 'cliente';
+    return {
+      giftWrap: $('sale-gift-wrap').checked,
+      giftWrapFee: 0,
+      giftType: $('sale-gift-type').value || '',
+      giftCost: Math.max(0, round2(parseFloat($('sale-gift-cost').value || '0') || 0)),
+      deliveryFee: Math.max(0, round2(parseFloat($('sale-delivery-fee').value || '0') || 0)),
+      deliveryNote: $('sale-delivery-note').value.trim(),
+      shippingMethod: SHIPPING_LABELS[method] ? method : 'retirada',
+      shippingCost: Math.max(0, round2(parseFloat($('sale-shipping-cost').value || '0') || 0)),
+      shippingPayer: payer,
+      shippingAdvanced: $('sale-shipping-advanced').checked && payer === 'cliente',
+    };
+  }
+
+  function saleFormTotals() {
     const qty = Math.max(1, parseInt($('sale-qty').value || '1', 10));
     const price = parseFloat($('sale-price').value || '0') || 0;
-    const total = Math.max(0, qty * price);
+    const ex = readSaleExtrasFromForm();
+    const product = round2(qty * price);
+    const gift = 0; // embalagem grátis, fora do total
+    const delivery = ex.deliveryFee;
+    const shippingRefund = ex.shippingAdvanced ? ex.shippingCost : 0;
+    return { qty, price, ex, product, gift, delivery, shippingRefund, total: round2(product + gift + delivery + shippingRefund) };
+  }
+
+  function updateShippingNote() {
+    const ex = readSaleExtrasFromForm();
+    const external = ex.shippingMethod === 'uber99' || ex.shippingMethod === 'onibus';
+    $('sale-shipping-cost').disabled = !external;
+    $('sale-shipping-payer').disabled = !external;
+    $('sale-shipping-advanced').disabled = !(external && ex.shippingPayer === 'cliente');
+    let note = '';
+    if (ex.shippingMethod === 'retirada') note = 'Retirada na loja: sem custo de envio.';
+    else if (ex.shippingMethod === 'propria')
+      note = 'Entrega própria: a taxa acima entra no total e aparece separada no caixa.';
+    else if (ex.shippingAdvanced)
+      note = 'Loja adianta o envio: sai do caixa e o reembolso entra no total da venda (não duplica).';
+    else if (ex.shippingPayer === 'loja')
+      note = 'Envio por conta da loja: o custo sai do caixa como despesa de envio.';
+    else
+      note = 'Cliente paga o envio direto (após confirmar o pagamento da peça): fica só registrado, NÃO entra no caixa da loja.';
+    $('sale-shipping-note').textContent = note;
+  }
+
+  function rebuildInstallmentsPreview() {
+    const total = Math.max(0, saleFormTotals().total);
     const downPayment = Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0);
     const remaining = Math.max(0, Math.round((total - downPayment) * 100) / 100);
     const count = Math.min(12, Math.max(1, parseInt($('sale-installment-count').value || '1', 10)));
@@ -1239,17 +1813,20 @@
   }
 
   function updateSaleTotalPreview() {
-    const qty = Math.max(1, parseInt($('sale-qty').value || '1', 10));
-    const price = parseFloat($('sale-price').value || '0') || 0;
-    const total = qty * price;
+    const t = saleFormTotals();
+    const parts = [`Produto: ${formatMoney(t.product)}`];
+    if (t.ex.giftWrap) parts.push('🎁 Presente grátis');
+    if (t.ex.giftType) parts.push(`🎀 Brinde: ${{ brinco: 'brinco', bombom: 'bombom Garoto', bis: 'Bis', piranha: 'piranha (presilha)', outro: 'outro' }[t.ex.giftType]}`);
+    if (t.delivery > 0) parts.push(`🛵 Entrega: ${formatMoney(t.delivery)}`);
+    if (t.shippingRefund > 0) parts.push(`📦 Reembolso envio: ${formatMoney(t.shippingRefund)}`);
+    let text = `${parts.join(' • ')} • Total: ${formatMoney(t.total)}`;
     if (isInstallmentPaymentSelected()) {
       const down = Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0);
       const count = Math.min(12, Math.max(1, parseInt($('sale-installment-count').value || '1', 10)));
-      const rest = Math.max(0, total - down);
-      $('sale-total-preview').textContent = `Total: ${formatMoney(total)} • Entrada: ${formatMoney(down)} • Restante: ${formatMoney(rest)} (${count}x)`;
-    } else {
-      $('sale-total-preview').textContent = `Total: ${formatMoney(total)}`;
+      text += ` • Entrada: ${formatMoney(down)} • Restante: ${formatMoney(Math.max(0, t.total - down))} (${count}x)`;
     }
+    $('sale-total-preview').textContent = text;
+    updateShippingNote();
   }
 
   function openSaleModal(preselectedProductId = null) {
@@ -1278,6 +1855,15 @@
     $('sale-installment-count').value = '2';
     $('sale-first-due').value = addMonthsISO(toLocalISODate(), 1);
     $('sale-notes').value = '';
+    $('sale-gift-wrap').checked = false;
+    $('sale-gift-type').value = '';
+    $('sale-gift-cost').value = '0';
+    $('sale-delivery-fee').value = '0';
+    $('sale-delivery-note').value = '';
+    $('sale-shipping-method').value = 'retirada';
+    $('sale-shipping-cost').value = '0';
+    $('sale-shipping-payer').value = 'cliente';
+    $('sale-shipping-advanced').checked = false;
     populateSaleVariantOptions();
     toggleInstallmentBox();
     openModal('modal-sale');
@@ -1287,9 +1873,10 @@
     e.preventDefault();
     const prodId = $('sale-product').value;
     const varId = $('sale-variant').value;
-    const qty = Math.max(1, parseInt($('sale-qty').value || '1', 10));
-    const unitPrice = parseFloat($('sale-price').value || '0') || 0;
-    const total = Math.round(qty * unitPrice * 100) / 100;
+    const totals = saleFormTotals();
+    const qty = totals.qty;
+    const unitPrice = totals.price;
+    const total = totals.total;
     const payment = $('sale-payment').value;
 
     const product = state.products.find((p) => p.id === prodId);
@@ -1329,6 +1916,13 @@
         showToast('Confira o valor das parcelas antes de confirmar.');
         return;
       }
+      const installmentsSum = round2(installments.reduce((s, i) => s + i.amount, 0));
+      if (Math.abs(round2(downPayment + installmentsSum) - total) > 0.01) {
+        showToast(
+          `Entrada + parcelas (${formatMoney(round2(downPayment + installmentsSum))}) não fecha com o total (${formatMoney(total)}). Confira os valores.`
+        );
+        return;
+      }
     }
 
     variant.qty = Number(variant.qty) - qty;
@@ -1350,6 +1944,7 @@
       downPaymentMethod,
       installments,
       saleNotes,
+      ...totals.ex,
       createdAt: new Date().toISOString(),
     };
     state.sales.push(newSale);
@@ -1500,6 +2095,37 @@
       renderSales();
     });
 
+    // Caixa
+    $('btn-new-expense').addEventListener('click', () => openExpenseModal());
+    $('btn-new-proof-fee').addEventListener('click', () =>
+      openExpenseModal(null, { kind: 'in', category: 'Taxa de prova', amount: 10, paymentMethod: 'Pix' })
+    );
+    $('form-expense').addEventListener('submit', saveExpenseForm);
+    $('exp-amount').addEventListener('input', (e) => maskMoneyInput(e.target));
+    $('cash-tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cash-filter]');
+      if (!btn) return;
+      activeCashFilter = btn.dataset.cashFilter;
+      renderCash();
+    });
+    $('cash-search').addEventListener('input', (e) => {
+      cashSearchTerm = e.target.value;
+      renderCash();
+    });
+    $('btn-save-mp-percent').addEventListener('click', async () => {
+      ensureCashState();
+      const raw = $('cash-mp-percent').value.trim();
+      const pct = parseMoneyBR(raw);
+      if (raw && !(pct > 0 && pct < 100)) {
+        showToast('Informe um % válido, ex.: 4,99');
+        return;
+      }
+      state.settings.mpFeePercent = raw;
+      await persist().catch(() => {});
+      renderCash();
+      showToast(raw ? 'Taxa estimada salva!' : 'Taxa estimada limpa.');
+    });
+
     // Formulários
     $('btn-add-variant-row').addEventListener('click', () => addVariantBuilderRow());
     $('form-product').addEventListener('submit', saveProductForm);
@@ -1543,6 +2169,36 @@
       else updateSaleTotalPreview();
     });
     $('sale-payment').addEventListener('change', toggleInstallmentBox);
+    [
+      'sale-gift-wrap',
+      'sale-gift-type',
+      'sale-gift-cost',
+      'sale-delivery-fee',
+      'sale-delivery-note',
+      'sale-shipping-method',
+      'sale-shipping-cost',
+      'sale-shipping-payer',
+      'sale-shipping-advanced',
+    ].forEach((id) => {
+      $(id).addEventListener('input', () => {
+        if (id === 'sale-delivery-fee' && Number($('sale-delivery-fee').value) > 0 && $('sale-shipping-method').value === 'retirada')
+          $('sale-shipping-method').value = 'propria';
+        if (isInstallmentPaymentSelected()) rebuildInstallmentsPreview();
+        else updateSaleTotalPreview();
+      });
+      $(id).addEventListener('change', () => {
+        if (isInstallmentPaymentSelected()) rebuildInstallmentsPreview();
+        else updateSaleTotalPreview();
+      });
+    });
+    document.querySelectorAll('[data-delivery-fee]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $('sale-delivery-fee').value = btn.dataset.deliveryFee;
+        if (Number(btn.dataset.deliveryFee) > 0) $('sale-shipping-method').value = 'propria';
+        if (isInstallmentPaymentSelected()) rebuildInstallmentsPreview();
+        else updateSaleTotalPreview();
+      });
+    });
     ['sale-down-payment', 'sale-installment-count', 'sale-first-due'].forEach((id) => {
       $(id).addEventListener('input', rebuildInstallmentsPreview);
       $(id).addEventListener('change', rebuildInstallmentsPreview);
@@ -1550,6 +2206,37 @@
 
     // Delegação de cliques em cards e listas
     document.body.addEventListener('click', async (e) => {
+      const editExp = e.target.closest('[data-edit-expense]');
+      if (editExp) return openExpenseModal(editExp.dataset.editExpense);
+
+      const repeatExp = e.target.closest('[data-repeat-expense]');
+      if (repeatExp) {
+        ensureCashState();
+        const orig = state.expenses.find((x) => x.id === repeatExp.dataset.repeatExpense);
+        if (orig) {
+          return openExpenseModal(null, { ...orig, id: '', date: toLocalISODate() });
+        }
+        return;
+      }
+
+      const delExp = e.target.closest('[data-delete-expense]');
+      if (delExp) {
+        ensureCashState();
+        const exp = state.expenses.find((x) => x.id === delExp.dataset.deleteExpense);
+        if (!exp) return;
+        if (!confirm(`Excluir o lançamento ${exp.category} de ${formatMoney(exp.amount)}?`)) return;
+        state.expenses = state.expenses.filter((x) => x.id !== exp.id);
+        try {
+          if (window.AlleStorage.deleteExpense) await window.AlleStorage.deleteExpense(state, exp.id);
+          else await persist();
+        } catch {
+          await persist().catch(() => {});
+        }
+        renderAll();
+        showToast('Lançamento excluído do caixa.');
+        return;
+      }
+
       const zoomEl = e.target.closest('[data-zoom-photo]');
       if (zoomEl) {
         $('modal-photo-title').textContent = zoomEl.dataset.zoomTitle || 'Foto da Peça';
