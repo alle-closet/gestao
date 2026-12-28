@@ -188,10 +188,57 @@
     return parsed.month === new Date().getMonth() + 1;
   }
 
+  // Telefone padrão da loja: "DD 9XXXX-XXXX" (sem parênteses, DDD de cada
+  // cliente preservado). Celular antigo sem o 9 ganha o 9; fixo fica 8 dígitos.
+  function phoneDigitsBR(phone) {
+    let digits = String(phone || '').replace(/\D/g, '');
+    if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) {
+      digits = digits.slice(2);
+    }
+    return digits;
+  }
+
+  function canonicalPhoneBR(phone) {
+    const digits = phoneDigitsBR(phone);
+    if (digits.length === 10 && /[6-9]/.test(digits[2])) {
+      return `${digits.slice(0, 2)}9${digits.slice(2)}`;
+    }
+    return digits.length === 10 || digits.length === 11 ? digits : '';
+  }
+
+  function isValidPhoneBR(phone) {
+    const digits = canonicalPhoneBR(phone);
+    if (!digits || digits[0] === '0') return false;
+    return digits.length === 11 ? digits[2] === '9' : /[2-5]/.test(digits[2]);
+  }
+
+  function formatPhoneBR(phone) {
+    if (!isValidPhoneBR(phone)) return '';
+    const digits = canonicalPhoneBR(phone);
+    const splitAt = digits.length === 11 ? 7 : 6;
+    return `${digits.slice(0, 2)} ${digits.slice(2, splitAt)}-${digits.slice(splitAt)}`;
+  }
+
+  function displayPhoneBR(phone) {
+    return formatPhoneBR(phone) || String(phone || '').trim();
+  }
+
   function normalizePhoneBR(phone) {
-    const digits = String(phone || '').replace(/\D/g, '');
-    if (!digits) return '';
-    return digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
+    return isValidPhoneBR(phone) ? `55${canonicalPhoneBR(phone)}` : '';
+  }
+
+  function maskPhoneInput(input) {
+    let digits = String(input.value || '').replace(/\D/g, '');
+    if (String(input.value || '').trim().startsWith('+') && digits.startsWith('55')) {
+      digits = digits.slice(2);
+    }
+    digits = phoneDigitsBR(digits).slice(0, 11);
+    if (digits.length <= 2) input.value = digits;
+    else if (digits.length <= 6) input.value = `${digits.slice(0, 2)} ${digits.slice(2)}`;
+    else {
+      const splitAt = digits.length === 11 ? 7 : 6;
+      input.value = `${digits.slice(0, 2)} ${digits.slice(2, splitAt)}-${digits.slice(splitAt)}`;
+    }
   }
 
   function buildWhatsAppUrl(phone, message) {
@@ -347,7 +394,7 @@
               <div class="row-card">
                 <div class="row-main">
                   <strong>${escapeHtml(c.name)} ${isBirthdayToday(c.birthDate) ? '🎂' : ''}</strong>
-                  <span class="row-meta">Nasc.: ${escapeHtml(c.birthDate)} • ${escapeHtml(c.phone)}</span>
+                  <span class="row-meta">Nasc.: ${escapeHtml(c.birthDate)} • ${escapeHtml(displayPhoneBR(c.phone))}</span>
                 </div>
                 <a href="${url}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Parabéns WhatsApp</a>
               </div>
@@ -572,8 +619,15 @@
       if (activeClientTab === 'today' && !isBirthdayToday(c.birthDate)) return false;
       if (activeClientTab === 'month' && !isBirthdayThisMonth(c.birthDate)) return false;
       if (query) {
-        const hay = `${c.name} ${c.phone} ${c.instagram} ${c.notes}`.toLowerCase();
-        if (!hay.includes(query)) return false;
+        const hay = `${c.name} ${displayPhoneBR(c.phone)} ${c.instagram} ${c.notes}`.toLowerCase();
+        const queryDigits = query.replace(/\D/g, '');
+        const phoneDigits = canonicalPhoneBR(c.phone) || phoneDigitsBR(c.phone);
+        const matchesPhone =
+          queryDigits.length >= 4 &&
+          (phoneDigits.includes(queryDigits) ||
+            phoneDigits.slice(2).includes(queryDigits) ||
+            normalizePhoneBR(c.phone).includes(queryDigits));
+        if (!hay.includes(query) && !matchesPhone) return false;
       }
       return true;
     });
@@ -601,7 +655,7 @@
                 ${c.inRaffle ? '<span class="badge badge-soft">🎟️ Sorteio</span>' : ''}
               </strong>
               <span class="row-meta">
-                📱 ${escapeHtml(c.phone)}
+                📱 ${escapeHtml(displayPhoneBR(c.phone))}
                 ${c.birthDate ? ` • 🎂 ${escapeHtml(c.birthDate)}` : ''}
                 ${c.instagram ? ` • ${escapeHtml(c.instagram)}` : ''}
               </span>
@@ -875,7 +929,7 @@
           <h3 style="margin:6px 0 4px;font-family:Georgia,serif;font-size:1.5rem;">
             Cupom #${String(w.ticketNumber).padStart(3, '0')} — ${escapeHtml(w.name)}
           </h3>
-          <div class="row-meta" style="margin-bottom:12px;">📱 ${escapeHtml(w.phone)} ${w.birthDate ? `• 🎂 ${escapeHtml(w.birthDate)}` : ''}</div>
+          <div class="row-meta" style="margin-bottom:12px;">📱 ${escapeHtml(displayPhoneBR(w.phone))} ${w.birthDate ? `• 🎂 ${escapeHtml(w.birthDate)}` : ''}</div>
           <a href="${buildWhatsAppUrl(w.phone, waMsg)}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">💬 Avisar Ganhadora no WhatsApp</a>
         </div>
       `;
@@ -896,7 +950,7 @@
       <div class="row-card">
         <div class="row-main">
           <strong>Cupom #${String(r.ticketNumber).padStart(3, '0')} — ${escapeHtml(r.name)}</strong>
-          <span class="row-meta">📱 ${escapeHtml(r.phone)} ${r.birthDate ? `• 🎂 ${escapeHtml(r.birthDate)}` : ''}</span>
+          <span class="row-meta">📱 ${escapeHtml(displayPhoneBR(r.phone))} ${r.birthDate ? `• 🎂 ${escapeHtml(r.birthDate)}` : ''}</span>
         </div>
         <div class="row-actions">
           <button class="btn btn-danger btn-sm" data-delete-raffle="${r.id}">Remover</button>
@@ -1051,7 +1105,7 @@
     $('cli-scan-photo').value = '';
     $('cli-id').value = client ? client.id : '';
     $('cli-name').value = client ? client.name : '';
-    $('cli-phone').value = client ? client.phone : '';
+    $('cli-phone').value = client ? displayPhoneBR(client.phone) : '';
     $('cli-birth').value = client ? client.birthDate || '' : '';
     $('cli-insta').value = client ? client.instagram || '' : '';
     $('cli-notes').value = client ? client.notes || '' : '';
@@ -1064,7 +1118,13 @@
     e.preventDefault();
     const id = $('cli-id').value;
     const inRaffle = inRafflePeriod() && $('cli-in-raffle').checked;
-    const phone = $('cli-phone').value.trim();
+    const phone = formatPhoneBR($('cli-phone').value);
+    if (!phone) {
+      showToast('Telefone inválido: informe DDD + número (ex.: 96 99999-9999).');
+      $('cli-phone').focus();
+      return;
+    }
+    $('cli-phone').value = phone;
 
     let existingByPhone = null;
     if (!id) {
@@ -1395,7 +1455,7 @@
         const compressed = await compressImage(file);
         const parsed = await window.AlleStorage.scanRafflePhoto(compressed);
         if (parsed.name) $('cli-name').value = parsed.name;
-        if (parsed.phone) $('cli-phone').value = parsed.phone;
+        if (parsed.phone) { $('cli-phone').value = displayPhoneBR(parsed.phone); maskPhoneInput($('cli-phone')); }
         if (parsed.birthDate) $('cli-birth').value = parsed.birthDate;
         showToast('Dados preenchidos! Confira e clique em Salvar.');
       } catch (err) {
@@ -1446,6 +1506,11 @@
     $('form-client').addEventListener('submit', saveClientForm);
     $('form-sale').addEventListener('submit', saveSaleForm);
     $('cli-birth').addEventListener('input', (e) => maskDateInput(e.target));
+    $('cli-phone').addEventListener('input', (e) => maskPhoneInput(e.target));
+    $('cli-phone').addEventListener('blur', (e) => {
+      const formatted = formatPhoneBR(e.target.value);
+      if (formatted) e.target.value = formatted;
+    });
 
     $('prod-photo-file').addEventListener('change', async (e) => {
       const file = e.target.files[0];
