@@ -61,8 +61,8 @@ html, body {
 }
 
 .brand img {
-  width: 42px;
-  height: 42px;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
   object-fit: cover;
   border: 1.5px solid rgba(42, 31, 30, 0.18);
@@ -991,6 +991,10 @@ html, body {
 @media (max-width: 440px) {
   .quick-actions {
     grid-template-columns: 1fr;
+  }
+  .brand img {
+    width: 54px;
+    height: 54px;
   }
   .brand-text span {
     font-size: 0.64rem;
