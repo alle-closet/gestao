@@ -5,6 +5,7 @@
   let state = null;
   let activeView = 'stock';
   let activeClientTab = 'all';
+  let clientsVisible = 10; // lista de clientes de 10 em 10 (pedido de Luiz, 29/12/2026)
   let activeSalesTab = 'all';
   let activeSalesPane = 'receber';
   let salesSearchTerm = '';
@@ -640,7 +641,8 @@
       return;
     }
 
-    $('clients-list').innerHTML = list
+    const visible = list.slice(0, clientsVisible);
+    $('clients-list').innerHTML = visible
       .map((c) => {
         const todayBday = isBirthdayToday(c.birthDate);
         const msg = todayBday
@@ -673,7 +675,12 @@
           </div>
         `;
       })
-      .join('');
+      .join('') +
+      (list.length > visible.length
+        ? `<div class="empty-state">Mostrando ${visible.length} de ${list.length} clientes. <button class="btn btn-soft btn-sm" data-show-more-clients>Mostrar mais 10</button></div>`
+        : list.length > 10
+          ? `<div class="empty-state">Mostrando todas as ${list.length} clientes.</div>`
+          : '');
   }
 
   // ---------- Render: Vendas ----------
@@ -2070,12 +2077,14 @@
       $(id).addEventListener('input', renderStock);
       $(id).addEventListener('change', renderStock);
     });
-    $('client-search').addEventListener('input', renderClients);
+    $('client-search').addEventListener('input', () => { clientsVisible = 10; renderClients(); });
+    $('clients-list').addEventListener('click', (e) => { if (e.target.closest('[data-show-more-clients]')) { clientsVisible += 10; renderClients(); } });
 
     $('client-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-client-tab]');
       if (!btn) return;
       activeClientTab = btn.dataset.clientTab;
+      clientsVisible = 10;
       document.querySelectorAll('[data-client-tab]').forEach((b) => b.classList.toggle('active', b === btn));
       renderClients();
     });
