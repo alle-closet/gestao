@@ -359,7 +359,7 @@
       const out = movs.filter((m) => m.kind === 'out' && m.date.slice(0, 7) === monthStr).reduce((x, m) => x + m.amount, 0);
       const salesCountToday = state.sales.filter((s) => toLocalISODate(new Date(s.createdAt)) === todayStr).length;
       $('home-hero').innerHTML = `<div class="home-hero"><div><div class="hero-label">Vendas hoje</div><div class="hero-value">${formatMoney(salesToday)}</div><div class="hero-sub">${salesCountToday} venda(s) hoje</div></div><div><div class="hero-label">Sobrou no mês</div><div class="hero-value gold">${formatMoney(entered - out)}</div><div class="hero-sub">entrou ${formatMoney(entered)} no mês</div></div></div>`;
-      const recent = [...state.sales].sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt)).slice(0, 5);
+      const recent = [...state.sales].sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt)).slice(0, 3);
       $('home-recent-sales').innerHTML = recent.length ? '<div class="list-stack">' + recent.map((sale) => {
         const prod = state.products.find((pr) => pr.id === sale.productId) || state.products.find((pr) => pr.name === sale.productName);
         const photo = prod?.photo || '';
