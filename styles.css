@@ -1179,9 +1179,10 @@ html, body {
 }
 
 /* Início com vida (29/12/2026) */
-.home-hero{background:linear-gradient(135deg,#f3ddd4,#e9c9b8);border-radius:18px;padding:22px;margin-bottom:16px;display:flex;gap:32px;flex-wrap:wrap}
+.home-hero{background:linear-gradient(135deg,#f3ddd4,#e9c9b8);border-radius:18px;padding:22px;margin-bottom:16px;display:flex;gap:32px;flex-wrap:wrap;justify-content:space-between;padding-right:140px;position:relative}
 .home-hero .hero-label{font-size:13px;font-weight:700;letter-spacing:1px;color:#8a6a55;text-transform:uppercase}
 .home-hero .hero-value{font-size:40px;font-weight:800;color:#4a2d1e;line-height:1.1}
 .home-hero .hero-value.gold{color:#7a5a1e;font-size:32px}
 .home-hero .hero-sub{font-size:13px;color:#8a6a55}
 .recent-sale-photo{width:54px;height:68px;object-fit:cover;border-radius:10px;background:#ead9cf}
+@media (max-width:640px){.home-hero{padding-right:22px;justify-content:flex-start}}
