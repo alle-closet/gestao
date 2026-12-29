@@ -1026,6 +1026,7 @@
     'Taxa cartão Mercado Pago',
     'Alimentação',
     'Gasolina/Entregas',
+    'Retiradas',
     'Outras',
   ];
   const INCOME_CATEGORIES = ['Taxa de prova', 'Outras entradas'];
@@ -1036,6 +1037,7 @@
     'Taxa cartão Mercado Pago': '💳',
     'Alimentação': '🍽️',
     'Gasolina/Entregas': '⛽',
+    Retiradas: '💸',
     Outras: '🧾',
   };
 
@@ -1340,6 +1342,19 @@
         <div class="kpi-sub">Ainda não entrou no caixa</div>
       </div>
     `;
+
+    // Resumo do mês (pedido de Luiz, 29/12/2026): vendeu / custos / retiradas / sobrou
+    const monthOut = movements.filter((m) => m.kind === 'out' && m.date.slice(0, 7) === monthStr);
+    const retiradas = monthOut.filter((m) => m.category === 'Retiradas').reduce((a, m) => a + m.amount, 0);
+    const custos = monthOut.filter((m) => m.category !== 'Retiradas').reduce((a, m) => a + m.amount, 0);
+    const sobrou = month.entered - custos - retiradas;
+    const monthNames = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+    const resumoEl = $('cash-month-summary');
+    if (resumoEl) resumoEl.innerHTML = `
+      <div class="cash-bar-row"><span>🛍️ Entrou no mês</span><strong class="cash-pos">${formatMoney(month.entered)}</strong></div>
+      <div class="cash-bar-row"><span>🧾 Custos da loja</span><strong class="cash-neg">${formatMoney(custos)}</strong></div>
+      <div class="cash-bar-row"><span>💸 Retiradas</span><strong class="cash-neg">${formatMoney(retiradas)}</strong></div>
+      <div class="cash-bar-row"><span><strong>Sobrou em ${monthNames[Number(monthStr.slice(5,7))-1]}</strong></span><strong class="${balanceClass(sobrou)}">${formatMoney(sobrou)}</strong></div>`;
 
     // Entradas do mês por forma
     const byMethod = {};
