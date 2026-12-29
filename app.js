@@ -358,7 +358,11 @@
       const entered = movs.filter((m) => m.kind === 'in' && m.date.slice(0, 7) === monthStr).reduce((x, m) => x + m.amount, 0);
       const out = movs.filter((m) => m.kind === 'out' && m.date.slice(0, 7) === monthStr).reduce((x, m) => x + m.amount, 0);
       const salesCountToday = state.sales.filter((s) => toLocalISODate(new Date(s.createdAt)) === todayStr).length;
-      $('home-hero').innerHTML = `<div class="home-hero"><div><div class="hero-label">Vendas hoje</div><div class="hero-value">${formatMoney(salesToday)}</div><div class="hero-sub">${salesCountToday} venda(s) hoje</div></div><div><div class="hero-label">Sobrou no mês</div><div class="hero-value gold">${formatMoney(entered - out)}</div><div class="hero-sub">entrou ${formatMoney(entered)} no mês</div></div></div>`;
+      const hideMoney = localStorage.getItem('alle-hide-money') === '1';
+      const mv = (v) => hideMoney ? 'R$ ••••' : formatMoney(v);
+      $('home-hero').innerHTML = `<div class="home-hero"><div><div class="hero-label">Vendas hoje</div><div class="hero-value">${mv(salesToday)}</div><div class="hero-sub">${salesCountToday} venda(s) hoje</div></div><div><div class="hero-label">Sobrou no mês</div><div class="hero-value gold">${mv(entered - out)}</div><div class="hero-sub">${hideMoney ? 'valores escondidos' : 'entrou ' + formatMoney(entered) + ' no mês'}</div></div><button class="btn btn-soft btn-sm" id="btn-toggle-money" title="Mostrar/esconder valores" style="margin-left:auto;align-self:flex-start;">${hideMoney ? '👁️ Mostrar' : '🙈 Esconder'}</button></div>`;
+      const tgl = $('btn-toggle-money');
+      if (tgl) tgl.onclick = () => { localStorage.setItem('alle-hide-money', hideMoney ? '0' : '1'); renderHome(); };
       const recent = [...state.sales].sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt)).slice(0, 3);
       $('home-recent-sales').innerHTML = recent.length ? '<div class="list-stack">' + recent.map((sale) => {
         const prod = state.products.find((pr) => pr.id === sale.productId) || state.products.find((pr) => pr.name === sale.productName);
