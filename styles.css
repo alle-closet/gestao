@@ -1186,3 +1186,6 @@ html, body {
 .home-hero .hero-sub{font-size:13px;color:#8a6a55}
 .recent-sale-photo{width:54px;height:68px;object-fit:cover;border-radius:10px;background:#ead9cf}
 @media (max-width:640px){.home-hero{padding-right:22px;justify-content:flex-start}}
+/* Início: 3 cartões simétricos (29/12/2026) */
+#home-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:640px){#home-kpis{grid-template-columns:1fr}}
