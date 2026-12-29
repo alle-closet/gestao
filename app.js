@@ -900,7 +900,12 @@
                 <div class="row-meta">${formatDateShort(s.createdAt)} • ${escapeHtml(s.payment)}${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)}` : ''}</div>
                 ${saleExtrasLabel(s) ? `<div class="row-meta">${escapeHtml(saleExtrasLabel(s))}</div>` : ''}
                 ${saleInstallmentsHtml(s, fin, todayStr, 'historico', false)}
-                <div class="row-actions" style="margin-top:10px;">
+                <div class="row-actions" style="margin-top:10px;flex-wrap:wrap;gap:8px;">
+                  ${fin.isInstallment ? '' : `<label class="row-meta" style="display:flex;align-items:center;gap:6px;">Forma de pagamento
+                    <select class="select" data-sale-payment-select="${s.id}" style="width:auto;padding:6px 8px;">
+                      ${['Pix','Cartão de Crédito','Cartão de Débito','Dinheiro','Link de Pagamento'].map((m)=>`<option value="${m}" ${s.payment===m?'selected':''}>${m}</option>`).join('')}
+                    </select></label>
+                  <button class="btn btn-soft btn-sm" data-change-sale-payment="${s.id}" title="Corrigir a forma de pagamento sem estornar">💳 Alterar forma</button>`}
                   <button class="btn btn-danger btn-sm" data-cancel-sale="${s.id}" title="Estornar venda e devolver ao estoque">Estornar</button>
                 </div>
               </div>`
@@ -2341,6 +2346,26 @@
         } catch (err) {
           inst.paid = !inst.paid;
           showToast(err.message || 'Erro ao atualizar parcela.');
+        }
+        return;
+      }
+
+      const changePayment = e.target.closest('[data-change-sale-payment]');
+      if (changePayment) {
+        const sale = state.sales.find((s) => s.id === changePayment.dataset.changeSalePayment);
+        const select = document.querySelector(`[data-sale-payment-select="${changePayment.dataset.changeSalePayment}"]`);
+        if (!sale || !select) return;
+        const novo = select.value;
+        if (novo === sale.payment) { showToast('A forma de pagamento já é ' + novo + '.'); return; }
+        const anterior = sale.payment;
+        sale.payment = novo;
+        try {
+          await window.AlleStorage.saveSale(state, sale, null);
+          renderAll();
+          showToast('Forma de pagamento alterada: ' + anterior + ' → ' + novo + '.');
+        } catch (err) {
+          sale.payment = anterior;
+          showToast(err.message || 'Erro ao alterar a forma de pagamento.');
         }
         return;
       }
