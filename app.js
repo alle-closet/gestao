@@ -351,6 +351,24 @@
       .filter((s) => toLocalISODate(new Date(s.createdAt)) === todayStr)
       .reduce((sum, s) => sum + Number(s.total || 0), 0);
 
+    // Hero + vendas recentes (29/12/2026)
+    try {
+      const monthStr = todayStr.slice(0, 7);
+      const movs = cashMovements();
+      const entered = movs.filter((m) => m.kind === 'in' && m.date.slice(0, 7) === monthStr).reduce((x, m) => x + m.amount, 0);
+      const out = movs.filter((m) => m.kind === 'out' && m.date.slice(0, 7) === monthStr).reduce((x, m) => x + m.amount, 0);
+      const salesCountToday = state.sales.filter((s) => toLocalISODate(new Date(s.createdAt)) === todayStr).length;
+      $('home-hero').innerHTML = `<div class="home-hero"><div><div class="hero-label">Vendas hoje</div><div class="hero-value">${formatMoney(salesToday)}</div><div class="hero-sub">${salesCountToday} venda(s) hoje</div></div><div><div class="hero-label">Sobrou no mês</div><div class="hero-value gold">${formatMoney(entered - out)}</div><div class="hero-sub">entrou ${formatMoney(entered)} no mês</div></div></div>`;
+      const recent = [...state.sales].sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt)).slice(0, 5);
+      $('home-recent-sales').innerHTML = recent.length ? '<div class="list-stack">' + recent.map((sale) => {
+        const prod = state.products.find((pr) => pr.id === sale.productId) || state.products.find((pr) => pr.name === sale.productName);
+        const photo = prod?.photo || '';
+        const when = new Date(sale.createdAt);
+        const whenLabel = toLocalISODate(when) === todayStr ? 'hoje ' + when.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : formatISODateBR(toLocalISODate(when));
+        return `<div class="row-card">${photo ? `<img class="recent-sale-photo" src="${escapeHtml(photo)}" alt="">` : ''}<div class="row-main"><strong>${escapeHtml(sale.productName || 'Peça')}${sale.variantLabel ? ' ' + escapeHtml(sale.variantLabel) : ''}</strong><span class="row-meta">${whenLabel} • ${escapeHtml(sale.payment || '')}${sale.clientName ? ' • ' + escapeHtml(sale.clientName) : ''}</span></div><strong class="cash-pos">${formatMoney(sale.total)}</strong></div>`;
+      }).join('') + '</div>' : '<div class="empty-state">Nenhuma venda ainda.</div>';
+    } catch (e) { /* hero é enfeite: nunca quebra o Início */ }
+
     $('home-kpis').innerHTML = `
       <div class="kpi-card">
         <div class="kpi-label">Peças em Estoque</div>
@@ -377,9 +395,11 @@
     // Aniversariantes no Painel
     const bdayList = bdaysToday.length > 0 ? bdaysToday : bdaysMonth;
     if (bdayList.length === 0) {
+      const bc = $('home-birthdays-card'); if (bc) bc.style.display = 'none';
       $('home-birthdays').innerHTML =
         '<div class="empty-state">Nenhuma cliente fazendo aniversário hoje ou neste mês ainda.</div>';
     } else {
+      const bc = $('home-birthdays-card'); if (bc) bc.style.display = 'block';
       const heading =
         bdaysToday.length > 0
           ? `<div class="row-meta" style="margin-bottom:8px;color:var(--accent);font-weight:700;">🎉 Fazendo aniversário HOJE:</div>`
