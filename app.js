@@ -443,7 +443,7 @@
       $('home-receivables-card').style.display = 'none';
       $('home-receivables').innerHTML = '';
     } else {
-      $('home-receivables-card').style.display = 'block';
+      $('home-receivables-card').style.display = 'none'; // Luiz: nome de cliente do crediário não aparece no Início
       const totalOpen = openInstallments.reduce((sum, x) => sum + Number(x.inst.amount || 0), 0);
       $('home-receivables').innerHTML =
         `<div class="row-meta" style="margin-bottom:8px;">Total em aberto: <strong style="color:var(--accent);">${formatMoney(totalOpen)}</strong> (${openInstallments.length} parcela(s))</div>` +
