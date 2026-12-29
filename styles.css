@@ -1190,5 +1190,5 @@ html, body {
 #home-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media (max-width:640px){#home-kpis{grid-template-columns:1fr}}
 
-.hero-phrase{font-family:Georgia,'Palatino Linotype',serif;font-style:italic;font-size:22px;line-height:1.35;color:#a87b2a;text-align:center;align-self:center}
-@media (max-width:900px){.hero-phrase{font-size:17px;text-align:left}}
+.hero-phrase{font-family:Georgia,'Palatino Linotype',serif;font-style:italic;font-size:26px;line-height:1.35;color:#7B5A1D;text-align:center;align-self:center}
+@media (max-width:900px){.hero-phrase{font-size:19px;text-align:left}}
