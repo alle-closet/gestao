@@ -480,9 +480,9 @@
     // Atenção ao estoque
     const lowProducts = state.products.filter((p) => getProductTotalQty(p) <= 2);
     if (lowProducts.length === 0) {
-      $('home-low-stock').innerHTML = '<div class="row-meta">Tudo tranquilo no estoque! Nenhuma peça com saldo baixo.</div>';
+      ($('home-low-stock')||{}).innerHTML = '<div class="row-meta">Tudo tranquilo no estoque! Nenhuma peça com saldo baixo.</div>';
     } else {
-      $('home-low-stock').innerHTML =
+      ($('home-low-stock')||{}).innerHTML =
         '<div class="list-stack">' +
         lowProducts
           .slice(0, 6)
