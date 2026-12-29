@@ -380,11 +380,6 @@
         <div class="kpi-sub">${state.products.length} modelos cadastrados</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Estoque Baixo / Zero</div>
-        <div class="kpi-value">${lowCount}</div>
-        <div class="kpi-sub">Modelos com ≤ 2 un.</div>
-      </div>
-      <div class="kpi-card">
         <div class="kpi-label">Clientes</div>
         <div class="kpi-value">${state.clients.length}</div>
         <div class="kpi-sub">${bdaysToday.length} aniversário(s) hoje</div>
