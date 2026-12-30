@@ -112,6 +112,25 @@
     return `<span class="badge badge-due-far">vence ${short} · em ${diff} dias</span>`;
   }
 
+  // Venda avulsa: compra fora do sistema, sem peça do estoque.
+  // Detalhes vivem em sale.avulsa (nuvem: dentro do JSON sales.extras).
+  function saleAvulsa(sale) {
+    const a = sale?.avulsa;
+    if (!a || typeof a !== 'object') return null;
+    return {
+      description: String(a.description || sale.productName || 'Venda avulsa'),
+      saleDate: String(a.saleDate || '').slice(0, 10),
+      downPaymentDate: String(a.downPaymentDate || '').slice(0, 10),
+      settlementDiscount: Math.max(0, Math.round((Number(a.settlementDiscount) || 0) * 100) / 100),
+      settlementNote: String(a.settlementNote || ''),
+    };
+  }
+  function isAvulsaSale(sale) { return Boolean(saleAvulsa(sale)); }
+  function saleDisplayName(sale) {
+    const a = saleAvulsa(sale);
+    return a ? `📝 ${a.description}` : `${sale.productName || 'Peça'}${sale.variantLabel ? ` (${sale.variantLabel})` : ''}`;
+  }
+
   function getSaleFinancials(sale) {
     const total = Number(sale.total || 0);
     const list = Array.isArray(sale.installments) ? sale.installments : [];
@@ -128,7 +147,8 @@
     }
     const today = toLocalISODate();
     const downPayment = Number(sale.downPayment || 0);
-    const paidSum = list.filter((i) => i.paid).reduce((s, i) => s + Number(i.amount || 0), 0);
+    const paidSum = list.filter((i) => i.paid).reduce((s, i) => s + Number(i.paidAmount ?? i.amount ?? 0), 0);
+    const discountSum = list.filter((i) => i.paid).reduce((s, i) => s + Number(i.discount || 0), 0);
     const open = list.filter((i) => !i.paid);
     const pendingAmount = open.reduce((s, i) => s + Number(i.amount || 0), 0);
     const overdueCount = open.filter((i) => i.dueDate && i.dueDate < today).length;
@@ -136,6 +156,7 @@
       isInstallment: true,
       downPayment,
       received: downPayment + paidSum,
+      discountApplied: discountSum,
       pendingAmount,
       pendingCount: open.length,
       overdueCount,
@@ -369,7 +390,7 @@
         const photo = prod?.photo || '';
         const when = new Date(sale.createdAt);
         const whenLabel = toLocalISODate(when) === todayStr ? 'hoje ' + when.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : formatISODateBR(toLocalISODate(when));
-        return `<div class="row-card">${photo ? `<img class="recent-sale-photo" src="${escapeHtml(photo)}" alt="">` : ''}<div class="row-main"><strong>${escapeHtml(sale.productName || 'Peça')}${sale.variantLabel ? ' ' + escapeHtml(sale.variantLabel) : ''}</strong><span class="row-meta">${whenLabel} • ${escapeHtml(sale.payment || '')}${sale.clientName ? ' • ' + escapeHtml(sale.clientName) : ''}</span></div><strong class="cash-pos">${formatMoney(sale.total)}</strong></div>`;
+        return `<div class="row-card">${photo ? `<img class="recent-sale-photo" src="${escapeHtml(photo)}" alt="">` : ''}<div class="row-main"><strong>${escapeHtml(saleDisplayName(sale))}</strong><span class="row-meta">${whenLabel} • ${escapeHtml(sale.payment || '')}${sale.clientName ? ' • ' + escapeHtml(sale.clientName) : ''}</span></div><strong class="cash-pos">${formatMoney(sale.total)}</strong></div>`;
       }).join('') + '</div>' : '<div class="empty-state">Nenhuma venda ainda.</div>';
     } catch (e) { /* hero é enfeite: nunca quebra o Início */ }
 
@@ -456,7 +477,7 @@
               ? '<span class="badge badge-err">Atrasada</span>'
               : isToday
               ? '<span class="badge badge-warn">Vence hoje</span>'
-              : `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>`;
+              : inst.dueDate ? `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>` : '<span class="badge badge-soft">Sem vencimento</span>';
             const waUrl = buildInstallmentReminderUrl(sale, inst);
             return `
               <div class="row-card">
@@ -715,10 +736,11 @@
     return `
           <div class="sale-installments">
             <div class="row-meta">
-              ${fin.downPayment > 0 ? `Entrada: <strong>${formatMoney(fin.downPayment)}</strong> (${escapeHtml(s.downPaymentMethod || 'Pix')}) • ` : 'Sem entrada • '}
-              Recebido: <strong>${formatMoney(fin.received)}</strong> de <strong>${formatMoney(s.total)}</strong>
+              ${fin.downPayment > 0 ? `Entrada: <strong>${formatMoney(fin.downPayment)}</strong> (${escapeHtml(s.downPaymentMethod || 'Pix')}${saleAvulsa(s)?.downPaymentDate ? ` em ${formatISODateBR(saleAvulsa(s).downPaymentDate)}` : ''}) • ` : 'Sem entrada • '}
+              Recebido: <strong>${formatMoney(fin.received)}</strong> de <strong>${formatMoney(s.total)}</strong>${fin.discountApplied > 0 ? ` • Desconto aplicado: <strong>${formatMoney(fin.discountApplied)}</strong>` : ''}
               ${s.saleNotes ? ` • Obs.: ${escapeHtml(s.saleNotes)}` : ''}
             </div>
+            ${saleAvulsa(s)?.settlementDiscount > 0 && !fin.isSettled ? `<div class="row-meta" style="background:var(--surface-soft);border-radius:8px;padding:6px 10px;margin:6px 0;">🏷️ Desconto combinado de <strong>${formatMoney(saleAvulsa(s).settlementDiscount)}</strong>${saleAvulsa(s).settlementNote ? ` (${escapeHtml(saleAvulsa(s).settlementNote)})` : ''}: ao receber a última parcela, o sistema confirma receber <strong>${formatMoney(Math.max(0, fin.pendingAmount - saleAvulsa(s).settlementDiscount))}</strong> e quitar os ${formatMoney(fin.pendingAmount)}.</div>` : ''}
             ${s.installments.filter(i=>!i.paid).length>1 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;"><input type="date" class="input" id="merge-date-${pane}-${s.id}" style="max-width:180px;"/><button class="btn btn-soft btn-sm" data-merge-inst="${s.id}">Juntar em 1 parcela</button></div>` : ''}
             ${list
               .map((inst) => {
@@ -727,12 +749,14 @@
                 const rowClass = inst.paid ? 'paid' : isOverdue ? 'overdue' : '';
                 const waUrl = !inst.paid ? buildInstallmentReminderUrl(s, inst) : '';
                 const pill = inst.paid
-                  ? `<span class="badge badge-ok">Paga${inst.paidAt ? ` em ${formatISODateBR(inst.paidAt)}` : ''}</span>`
+                  ? `<span class="badge badge-ok">Paga${inst.paidAt ? ` em ${formatISODateBR(inst.paidAt)}` : ''}${inst.paidMethod ? ` • ${escapeHtml(inst.paidMethod)}` : ''}${Number(inst.discount || 0) > 0 ? ` • recebeu ${formatMoney(inst.paidAmount ?? inst.amount)} c/ desconto de ${formatMoney(inst.discount)}` : ''}</span>`
                   : isOverdue
                   ? `<span class="badge badge-err">Atrasada (${formatISODateBR(inst.dueDate)})</span>`
                   : isToday
                   ? `<span class="badge badge-warn">Vence hoje</span>`
-                  : `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>`;
+                  : inst.dueDate
+                  ? `<span class="badge badge-soft">Prev.: ${formatISODateBR(inst.dueDate)}</span>`
+                  : `<span class="badge badge-soft">Sem vencimento definido</span>`;
                 return `
                   <div class="inst-item ${rowClass}">
                     <div>
@@ -863,7 +887,7 @@
                 .map(
                   (s) => `
                 <div class="client-pending-sale">
-                  <div class="row-meta"><strong>${escapeHtml(s.productName)} (${escapeHtml(s.variantLabel)}) × ${s.qty}</strong> • ${formatDateShort(s.createdAt)}</div>
+                  <div class="row-meta"><strong>${escapeHtml(saleDisplayName(s))}${isAvulsaSale(s) ? '' : ` × ${s.qty}`}</strong> • ${formatDateShort(s.createdAt)}${isAvulsaSale(s) ? ' • venda avulsa, sem peça do estoque' : ''}</div>
                   ${saleInstallmentsHtml(s, getSaleFinancials(s), todayStr, 'receber', true)}
                 </div>`
                 )
@@ -911,7 +935,7 @@
       <div class="sale-compact ${open ? 'open' : ''} ${fin.isInstallment && !fin.isSettled ? 'sale-pending' : ''}">
         <button type="button" class="sale-compact-head" data-toggle-sale-detail="${s.id}" aria-expanded="${open}">
           <span class="sale-compact-main">
-            <strong>${escapeHtml(s.productName)} (${escapeHtml(s.variantLabel)}) × ${s.qty}</strong>
+            <strong>${escapeHtml(saleDisplayName(s))}${isAvulsaSale(s) ? '' : ` × ${s.qty}`}</strong>
             <span class="row-meta">${s.clientName ? `${escapeHtml(s.clientName)} • ` : ''}${formatDateShort(s.createdAt)}</span>
             ${statusBadge}
           </span>
@@ -932,7 +956,7 @@
                       ${['Pix','Cartão de Crédito','Cartão de Débito','Dinheiro','Link de Pagamento'].map((m)=>`<option value="${m}" ${s.payment===m?'selected':''}>${m}</option>`).join('')}
                     </select></label>
                   <button class="btn btn-soft btn-sm" data-change-sale-payment="${s.id}" title="Corrigir a forma de pagamento sem estornar">💳 Alterar forma</button>`}
-                  <button class="btn btn-danger btn-sm" data-cancel-sale="${s.id}" title="Estornar venda e devolver ao estoque">Estornar</button>
+                  <button class="btn btn-danger btn-sm" data-cancel-sale="${s.id}" title="${isAvulsaSale(s) ? 'Excluir este lançamento avulso' : 'Estornar venda e devolver ao estoque'}">${isAvulsaSale(s) ? 'Excluir lançamento' : 'Estornar'}</button>
                 </div>
               </div>`
             : ''
@@ -1100,17 +1124,17 @@
       if (down > 0)
         payments.push({
           amount: down,
-          date: saleDate,
+          date: saleAvulsa(sale)?.downPaymentDate || saleDate,
           method: cashMethodGroup(sale.downPaymentMethod || 'Pix'),
           methodLabel: sale.downPaymentMethod || 'Pix',
           prefix: 'Entrada crediário',
         });
       list.filter((i) => i.paid).forEach((inst) =>
         payments.push({
-          amount: Number(inst.amount || 0),
+          amount: Number(inst.paidAmount ?? inst.amount ?? 0),
           date: String(inst.paidAt || inst.dueDate || saleDate || '').slice(0, 10),
-          method: 'Crediário recebido',
-          methodLabel: 'Crediário recebido',
+          method: inst.paidMethod ? cashMethodGroup(inst.paidMethod) : 'Crediário recebido',
+          methodLabel: inst.paidMethod || 'Crediário recebido',
           prefix: `Parcela ${inst.number}/${list.length}`,
         })
       );
@@ -1129,7 +1153,7 @@
           methodLabel: pay.methodLabel,
           title:
             comp.key === 'produto'
-              ? `${pay.prefix}: ${sale.productName || 'Peça'}${sale.variantLabel ? ` (${sale.variantLabel})` : ''}`
+              ? `${pay.prefix}: ${saleDisplayName(sale)}`
               : `${comp.label}: ${sale.productName || 'Peça'}`,
           detail: `${pay.methodLabel}${who}`,
         });
@@ -1767,6 +1791,33 @@
     return $('sale-payment').value === 'Parcelado na Loja';
   }
 
+  function isAvulsaFormSelected() {
+    return Boolean($('sale-avulsa')?.checked);
+  }
+
+  // Liga/desliga o modo venda avulsa no formulário: sem peça, sem
+  // variação, sem quantidade e sem embalagem/entrega; com descrição,
+  // data da venda e (no crediário) data da entrada + desconto p/ quitar.
+  function toggleAvulsaForm() {
+    const avulsa = isAvulsaFormSelected();
+    $('sale-product-group').style.display = avulsa ? 'none' : '';
+    $('sale-variant-group').style.display = avulsa ? 'none' : '';
+    $('sale-qty-group').style.display = avulsa ? 'none' : '';
+    $('sale-extras-box').style.display = avulsa ? 'none' : 'flex';
+    $('sale-avulsa-desc-group').style.display = avulsa ? '' : 'none';
+    $('sale-avulsa-date-group').style.display = avulsa ? '' : 'none';
+    $('sale-down-date-group').style.display = avulsa ? '' : 'none';
+    $('sale-settle-discount-group').style.display = avulsa ? '' : 'none';
+    $('sale-settle-note-group').style.display = avulsa ? '' : 'none';
+    $('sale-product').required = !avulsa;
+    $('sale-variant').required = !avulsa;
+    $('sale-avulsa-desc').required = avulsa;
+    $('sale-price-label').textContent = avulsa ? 'Valor total da venda (R$) *' : 'Valor unitário (R$) *';
+    if (avulsa && !$('sale-avulsa-date').value) $('sale-avulsa-date').value = toLocalISODate();
+    if (isInstallmentPaymentSelected()) rebuildInstallmentsPreview();
+    else updateSaleTotalPreview();
+  }
+
 
   function readSaleExtrasFromForm() {
     const method = $('sale-shipping-method').value;
@@ -1786,9 +1837,12 @@
   }
 
   function saleFormTotals() {
-    const qty = Math.max(1, parseInt($('sale-qty').value || '1', 10));
+    const avulsa = isAvulsaFormSelected();
+    const qty = avulsa ? 1 : Math.max(1, parseInt($('sale-qty').value || '1', 10));
     const price = parseFloat($('sale-price').value || '0') || 0;
-    const ex = readSaleExtrasFromForm();
+    const ex = avulsa
+      ? { giftWrap: false, giftWrapFee: 0, giftType: '', giftCost: 0, deliveryFee: 0, deliveryNote: '', shippingMethod: 'retirada', shippingCost: 0, shippingPayer: 'cliente', shippingAdvanced: false }
+      : readSaleExtrasFromForm();
     const product = round2(qty * price);
     const gift = 0; // embalagem grátis, fora do total
     const delivery = ex.deliveryFee;
@@ -1828,12 +1882,25 @@
     const baseCents = Math.floor(totalCents / count);
     const remainderCents = totalCents - baseCents * count;
 
+    const avulsa = isAvulsaFormSelected();
     const rows = [];
     for (let i = 0; i < count; i++) {
       const cents = baseCents + (i === count - 1 ? remainderCents : 0);
       const amount = (cents / 100).toFixed(2);
       const dueDate = addMonthsISO(firstDue, i);
-      rows.push(`
+      rows.push(avulsa ? `
+        <div class="installment-preview-row inst-row-avulsa" data-inst-row="${i + 1}">
+          <strong>${i + 1}ª parc.</strong>
+          <input type="number" step="0.01" min="0.01" class="input inst-amt-input" value="${amount}" required aria-label="Valor da parcela" />
+          <label class="row-meta" style="display:flex;align-items:center;gap:4px;"><input type="checkbox" class="inst-paid-input" /> já paga</label>
+          <input type="date" class="input inst-paidat-input" aria-label="Data em que foi paga" title="Data em que foi paga" />
+          <select class="select inst-method-input" aria-label="Forma do pagamento">
+            <option value="">Forma…</option><option>Pix</option><option>Dinheiro</option>
+            <option>Cartão de Débito</option><option>Cartão de Crédito</option><option>Não informado</option>
+          </select>
+          <input type="date" class="input inst-due-input" value="" aria-label="Vencimento (opcional)" title="Vencimento (opcional — deixe vazio se não tem data)" />
+        </div>
+      ` : `
         <div class="installment-preview-row" data-inst-row="${i + 1}">
           <strong>${i + 1}ª parc.</strong>
           <input type="date" class="input inst-due-input" value="${dueDate}" required />
@@ -1841,6 +1908,7 @@
         </div>
       `);
     }
+    if (avulsa) rows.unshift('<div class="row-meta">Parcela já paga: marque “já paga”, a data e a forma — entra no caixa na data real. Parcela em aberto sem data: deixe o vencimento vazio (sem selo de atraso).</div>');
     $('sale-installments-preview').innerHTML = rows.join('');
     updateSaleTotalPreview();
   }
@@ -1860,7 +1928,7 @@
 
   function updateSaleTotalPreview() {
     const t = saleFormTotals();
-    const parts = [`Produto: ${formatMoney(t.product)}`];
+    const parts = [isAvulsaFormSelected() ? `Venda avulsa: ${formatMoney(t.product)}` : `Produto: ${formatMoney(t.product)}`];
     if (t.ex.giftWrap) parts.push('🎁 Presente grátis');
     if (t.ex.giftType) parts.push(`🎀 Brinde: ${{ brinco: 'brinco', bombom: 'bombom Garoto', bis: 'Bis', piranha: 'piranha (presilha)', outro: 'outro' }[t.ex.giftType]}`);
     if (t.delivery > 0) parts.push(`🛵 Entrega: ${formatMoney(t.delivery)}`);
@@ -1877,10 +1945,6 @@
 
   function openSaleModal(preselectedProductId = null) {
     const availableProducts = state.products.filter((p) => getProductTotalQty(p) > 0);
-    if (availableProducts.length === 0) {
-      showToast('Cadastre peças com estoque antes de registrar uma venda.');
-      return;
-    }
 
     $('sale-product').innerHTML = availableProducts
       .map((p) => `<option value="${p.id}">${escapeHtml(p.name)} — ${formatMoney(p.price)}</option>`)
@@ -1901,6 +1965,14 @@
     $('sale-installment-count').value = '2';
     $('sale-first-due').value = addMonthsISO(toLocalISODate(), 1);
     $('sale-notes').value = '';
+    $('sale-avulsa').checked = false;
+    $('sale-avulsa-desc').value = '';
+    $('sale-avulsa-date').value = toLocalISODate();
+    $('sale-down-date').value = '';
+    $('sale-down-method').value = 'Pix';
+    $('sale-settle-discount').value = '0';
+    $('sale-settle-note').value = '';
+    if (availableProducts.length === 0) $('sale-price').value = '';
     $('sale-gift-wrap').checked = false;
     $('sale-gift-type').value = '';
     $('sale-gift-cost').value = '0';
@@ -1911,29 +1983,42 @@
     $('sale-shipping-payer').value = 'cliente';
     $('sale-shipping-advanced').checked = false;
     populateSaleVariantOptions();
+    toggleAvulsaForm();
     toggleInstallmentBox();
     openModal('modal-sale');
   }
 
   async function saveSaleForm(e) {
     e.preventDefault();
-    const prodId = $('sale-product').value;
-    const varId = $('sale-variant').value;
+    const avulsa = isAvulsaFormSelected();
     const totals = saleFormTotals();
     const qty = totals.qty;
     const unitPrice = totals.price;
     const total = totals.total;
     const payment = $('sale-payment').value;
 
-    const product = state.products.find((p) => p.id === prodId);
-    const variant = product?.variants.find((v) => v.id === varId);
-    if (!product || !variant) {
-      showToast('Selecione uma peça e variação válida.');
-      return;
-    }
-    if (qty > Number(variant.qty)) {
-      showToast(`Estoque insuficiente: só há ${variant.qty} unidade(s) nessa variação.`);
-      return;
+    let product = null;
+    let variant = null;
+    let avulsaData = null;
+    if (avulsa) {
+      const description = $('sale-avulsa-desc').value.trim();
+      if (!description) { showToast('Descreva a venda avulsa (o que a cliente comprou).'); return; }
+      if (!(total > 0)) { showToast('Informe o valor total da venda avulsa.'); return; }
+      avulsaData = {
+        description,
+        saleDate: $('sale-avulsa-date').value || toLocalISODate(),
+        downPaymentDate: '',
+        settlementDiscount: Math.max(0, round2(parseFloat($('sale-settle-discount').value || '0') || 0)),
+        settlementNote: $('sale-settle-note').value.trim(),
+      };
+    } else {
+      product = state.products.find((pr) => pr.id === $('sale-product').value);
+      variant = product?.variants.find((v) => v.id === $('sale-variant').value);
+      if (!product || !variant) { showToast('Selecione uma peça e variação válida.'); return; }
+      if (qty > Number(variant.qty)) {
+        showToast(`Estoque insuficiente: só há ${variant.qty} unidade(s) nessa variação.`);
+        return;
+      }
     }
 
     let downPayment = 0;
@@ -1942,44 +2027,64 @@
     let saleNotes = '';
 
     if (payment === 'Parcelado na Loja') {
-      downPayment = Math.round(Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0) * 100) / 100;
+      downPayment = round2(Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0));
       if (downPayment >= total && total > 0) {
         showToast('Se a entrada já cobre o total, selecione pagamento à vista (Pix/Dinheiro/Cartão).');
         return;
       }
       downPaymentMethod = downPayment > 0 ? $('sale-down-method').value : '';
       saleNotes = $('sale-notes').value.trim();
+      if (avulsaData && downPayment > 0) {
+        avulsaData.downPaymentDate = $('sale-down-date').value || avulsaData.saleDate;
+      }
 
       const rows = [...$('sale-installments-preview').querySelectorAll('[data-inst-row]')];
-      installments = rows.map((row, idx) => ({
-        number: idx + 1,
-        dueDate: row.querySelector('.inst-due-input').value || toLocalISODate(),
-        amount: Math.round((parseFloat(row.querySelector('.inst-amt-input').value || '0') || 0) * 100) / 100,
-        paid: false,
-        paidAt: '',
-      }));
+      installments = rows.map((row, idx) => {
+        const paid = avulsa && Boolean(row.querySelector('.inst-paid-input')?.checked);
+        return {
+          number: idx + 1,
+          // Avulsa: vencimento opcional (vazio = sem data, sem atraso).
+          dueDate: row.querySelector('.inst-due-input').value || (avulsa ? '' : toLocalISODate()),
+          amount: round2(parseFloat(row.querySelector('.inst-amt-input').value || '0') || 0),
+          paid,
+          paidAt: paid ? (row.querySelector('.inst-paidat-input')?.value || toLocalISODate()) : '',
+          paidMethod: paid ? (row.querySelector('.inst-method-input')?.value || '') : '',
+        };
+      });
       if (installments.length === 0 || installments.some((i) => i.amount <= 0)) {
         showToast('Confira o valor das parcelas antes de confirmar.');
         return;
       }
-      const installmentsSum = round2(installments.reduce((s, i) => s + i.amount, 0));
+      const installmentsSum = round2(installments.reduce((sum, i) => sum + i.amount, 0));
       if (Math.abs(round2(downPayment + installmentsSum) - total) > 0.01) {
         showToast(
           `Entrada + parcelas (${formatMoney(round2(downPayment + installmentsSum))}) não fecha com o total (${formatMoney(total)}). Confira os valores.`
         );
         return;
       }
+      if (avulsaData && avulsaData.settlementDiscount > 0) {
+        const openSum = round2(installments.filter((i) => !i.paid).reduce((sum, i) => sum + i.amount, 0));
+        if (avulsaData.settlementDiscount >= openSum) {
+          showToast('O desconto para quitar precisa ser menor que o valor ainda em aberto.');
+          return;
+        }
+      }
     }
 
-    variant.qty = Number(variant.qty) - qty;
+    // Só baixa estoque em venda de peça; avulsa não toca em peça nenhuma.
+    if (variant) variant.qty = Number(variant.qty) - qty;
     const client = state.clients.find((c) => c.id === $('sale-client').value);
+    // Data da venda avulsa = data real informada (não infla "vendido hoje").
+    const createdAt = avulsaData
+      ? new Date(`${avulsaData.saleDate}T12:00:00`).toISOString()
+      : new Date().toISOString();
 
     const newSale = {
       id: uid('sale'),
-      productId: product.id,
-      variantId: variant.id,
-      productName: product.name,
-      variantLabel: `${variant.color} • ${variant.size}`,
+      productId: product?.id || '',
+      variantId: variant?.id || '',
+      productName: avulsaData ? avulsaData.description : product.name,
+      variantLabel: avulsaData ? 'Venda avulsa' : `${variant.color} • ${variant.size}`,
       qty,
       unitPrice,
       total,
@@ -1991,7 +2096,8 @@
       installments,
       saleNotes,
       ...totals.ex,
-      createdAt: new Date().toISOString(),
+      ...(avulsaData ? { avulsa: avulsaData } : {}),
+      createdAt,
     };
     state.sales.push(newSale);
     let autoEntry = null;
@@ -2000,7 +2106,7 @@
     try {
       await window.AlleStorage.saveSale(state, newSale, product);
       if (autoEntry) await window.AlleStorage.saveRaffleEntry(state, autoEntry);
-      showToast(autoEntry ? 'Venda registrada e cupom do sorteio gerado!' : (payment === 'Parcelado na Loja' ? 'Venda parcelada registrada!' : 'Venda registrada e estoque atualizado!'));
+      showToast(autoEntry ? 'Venda registrada e cupom do sorteio gerado!' : avulsa ? 'Venda avulsa registrada (sem mexer no estoque)!' : (payment === 'Parcelado na Loja' ? 'Venda parcelada registrada!' : 'Venda registrada e estoque atualizado!'));
     } catch (err) {
       showToast(err.message || 'Erro ao registrar venda na nuvem.');
     }
@@ -2217,6 +2323,7 @@
       else updateSaleTotalPreview();
     });
     $('sale-payment').addEventListener('change', toggleInstallmentBox);
+    $('sale-avulsa').addEventListener('change', toggleAvulsaForm);
     [
       'sale-gift-wrap',
       'sale-gift-type',
@@ -2380,8 +2487,22 @@
         const instNum = parseInt(toggleInst.dataset.toggleInst, 10);
         const inst = sale?.installments?.find((i) => Number(i.number) === instNum);
         if (!sale || !inst) return;
+        const av = saleAvulsa(sale);
+        if (!inst.paid && av?.settlementDiscount > 0) {
+          const openOthers = sale.installments.filter((i) => !i.paid && i !== inst);
+          if (openOthers.length === 0 && av.settlementDiscount < Number(inst.amount || 0)) {
+            const receber = round2(Number(inst.amount) - av.settlementDiscount);
+            if (!confirm(`Quitar com desconto combinado?\n\nFalta ${formatMoney(inst.amount)}; desconto de ${formatMoney(av.settlementDiscount)}${av.settlementNote ? ` (${av.settlementNote})` : ''}.\nReceber ${formatMoney(receber)} e fechar a venda?\n\nCancelar = receber os ${formatMoney(inst.amount)} cheios.`)) {
+              // segue sem desconto
+            } else {
+              inst.paidAmount = receber;
+              inst.discount = av.settlementDiscount;
+            }
+          }
+        }
         inst.paid = !inst.paid;
         inst.paidAt = inst.paid ? toLocalISODate() : '';
+        if (!inst.paid) { delete inst.paidAmount; delete inst.discount; }
         try {
           await window.AlleStorage.saveSale(state, sale, null);
           renderAll();
@@ -2416,14 +2537,15 @@
       const cancelSale = e.target.closest('[data-cancel-sale]');
       if (cancelSale) {
         const sale = state.sales.find((s) => s.id === cancelSale.dataset.cancelSale);
-        if (!sale || !confirm('Estornar esta venda e devolver a peça ao estoque?')) return;
+        if (!sale) return;
+        if (!confirm(isAvulsaSale(sale) ? 'Excluir este lançamento de venda avulsa? Nenhuma peça volta ao estoque (não houve baixa).' : 'Estornar esta venda e devolver a peça ao estoque?')) return;
         const prod = state.products.find((p) => p.id === sale.productId);
         const variant = prod?.variants.find((v) => v.id === sale.variantId);
         if (variant) variant.qty = Number(variant.qty || 0) + Number(sale.qty || 0);
         state.sales = state.sales.filter((s) => s.id !== sale.id);
         await window.AlleStorage.deleteSale(state, sale.id, prod);
         renderAll();
-        showToast('Venda estornada e estoque devolvido.');
+        showToast(isAvulsaSale(sale) ? 'Lançamento avulso excluído.' : 'Venda estornada e estoque devolvido.');
         return;
       }
 

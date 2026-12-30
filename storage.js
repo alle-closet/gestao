@@ -505,6 +505,8 @@
       shippingCost: Number(r.extras?.shippingCost || 0),
       shippingPayer: r.extras?.shippingPayer || 'cliente',
       shippingAdvanced: Boolean(r.extras?.shippingAdvanced),
+      // Venda avulsa (sem peça): detalhes no JSON extras, sem coluna nova.
+      avulsa: r.extras?.avulsa && typeof r.extras.avulsa === 'object' ? r.extras.avulsa : undefined,
       createdAt: r.created_at,
     };
   }
@@ -512,8 +514,10 @@
   function mapSaleToRow(s) {
     return {
       id: s.id,
-      product_id: s.productId,
-      variant_id: s.variantId,
+      // Avulsa não tem peça: null (não inventa produto). Se a coluna
+      // product_id for NOT NULL/FK na nuvem, ver MIGRACAO-VENDA-AVULSA.md.
+      product_id: s.avulsa ? null : s.productId,
+      variant_id: s.avulsa ? null : s.variantId,
       product_name: s.productName,
       variant_label: s.variantLabel,
       qty: Number(s.qty || 1),
@@ -537,6 +541,7 @@
         shippingCost: Number(s.shippingCost || 0),
         shippingPayer: s.shippingPayer || 'cliente',
         shippingAdvanced: Boolean(s.shippingAdvanced),
+        ...(s.avulsa ? { avulsa: s.avulsa } : {}),
       },
       created_at: s.createdAt || new Date().toISOString(),
     };
@@ -890,6 +895,7 @@
           // Backup inclui o caixa (expenses) quando presente; backup antigo
           // sem caixa continua válido.
           if (!Array.isArray(parsed.expenses)) parsed.expenses = [];
+          if (!Array.isArray(parsed.sales)) parsed.sales = [];
           if (!parsed.settings) parsed.settings = createEmptyState().settings;
           if (parsed.settings.mpFeePercent === undefined) parsed.settings.mpFeePercent = '';
           resolve(parsed);

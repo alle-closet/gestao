@@ -447,20 +447,34 @@
       </div>
       <form id="form-sale" class="modal-body">
         <div class="form-grid">
-          <div class="form-group full">
+          <div class="form-group full" style="background:var(--surface-soft);border-radius:10px;padding:10px 12px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;">
+              <input type="checkbox" id="sale-avulsa" /> 📝 Venda avulsa (sem peça do estoque)
+            </label>
+            <small class="row-meta">Para compra feita fora do sistema: não baixa estoque de peça nenhuma. Descreva o que foi vendido e registre os pagamentos já feitos com as datas reais.</small>
+          </div>
+          <div class="form-group full" id="sale-avulsa-desc-group" style="display:none;">
+            <label>Descrição da venda avulsa *</label>
+            <input type="text" id="sale-avulsa-desc" class="input" placeholder="Ex: Compra avulsa com a Andreia — peças não registradas" />
+          </div>
+          <div class="form-group" id="sale-avulsa-date-group" style="display:none;">
+            <label>Data da venda</label>
+            <input type="date" id="sale-avulsa-date" class="input" />
+          </div>
+          <div class="form-group full" id="sale-product-group">
             <label>Peça vendida *</label>
             <select id="sale-product" class="select" required></select>
           </div>
-          <div class="form-group full">
+          <div class="form-group full" id="sale-variant-group">
             <label>Cor e Tamanho *</label>
             <select id="sale-variant" class="select" required></select>
           </div>
-          <div class="form-group">
+          <div class="form-group" id="sale-qty-group">
             <label>Quantidade *</label>
             <input type="number" id="sale-qty" class="input" min="1" value="1" required />
           </div>
           <div class="form-group">
-            <label>Valor unitário (R$) *</label>
+            <label id="sale-price-label">Valor unitário (R$) *</label>
             <input type="number" id="sale-price" class="input" step="0.01" min="0" required />
           </div>
           <div class="form-group">
@@ -481,7 +495,7 @@
         </div>
 
 
-        <div class="installment-box" style="display:flex;">
+        <div class="installment-box" id="sale-extras-box" style="display:flex;">
           <div class="row-meta" style="color:var(--accent);font-weight:700;">🎁 Embalagem, entrega e envio (opcional)</div>
           <div class="form-grid">
             <div class="form-group">
@@ -553,11 +567,16 @@
             <div class="form-group">
               <label>Forma da entrada</label>
               <select id="sale-down-method" class="select">
+                <option value="Não informado">Não sei / outra</option>
                 <option value="Pix">Pix</option>
                 <option value="Dinheiro">Dinheiro</option>
                 <option value="Cartão de Débito">Cartão de Débito</option>
                 <option value="Cartão de Crédito">Cartão de Crédito</option>
               </select>
+            </div>
+            <div class="form-group" id="sale-down-date-group" style="display:none;">
+              <label>Data da entrada / 1º pagamento</label>
+              <input type="date" id="sale-down-date" class="input" />
             </div>
             <div class="form-group">
               <label>Qtd. de parcelas *</label>
@@ -566,6 +585,15 @@
             <div class="form-group">
               <label>1ª previsão de pagamento *</label>
               <input type="date" id="sale-first-due" class="input" />
+            </div>
+            <div class="form-group" id="sale-settle-discount-group" style="display:none;">
+              <label>Desconto combinado p/ quitar (R$) <small>(opcional)</small></label>
+              <input type="number" id="sale-settle-discount" class="input" step="0.01" min="0" value="0" />
+              <small class="row-meta">Ex: faltam R$ 60, desconto de R$ 20 → cliente quita pagando R$ 40.</small>
+            </div>
+            <div class="form-group" id="sale-settle-note-group" style="display:none;">
+              <label>Motivo do desconto <small>(opcional)</small></label>
+              <input type="text" id="sale-settle-note" class="input" placeholder="Ex: Andreia devia R$ 20 para a cliente" />
             </div>
             <div class="form-group full">
               <label>Observação do combinado <small>(opcional)</small></label>

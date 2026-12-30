@@ -1192,3 +1192,20 @@ html, body {
 
 .hero-phrase{font-family:Georgia,'Palatino Linotype',serif;font-style:italic;font-size:26px;line-height:1.35;color:#7B5A1D;text-align:center;align-self:center}
 @media (max-width:900px){.hero-phrase{font-size:19px;text-align:left}}
+
+/* Venda avulsa: parcela com já-paga/data/forma/vencimento opcional */
+.installment-preview-row.inst-row-avulsa {
+  grid-template-columns: auto 96px auto 140px 130px 140px;
+}
+@media (max-width: 640px) {
+  .installment-preview-row.inst-row-avulsa {
+    grid-template-columns: auto 1fr auto;
+  }
+}
+.installment-preview-row.inst-row-avulsa {
+  grid-template-columns: auto 92px auto minmax(0, 1fr);
+}
+.installment-preview-row.inst-row-avulsa .inst-method-input { grid-column: 2 / 4; }
+@media (max-width: 640px) {
+  .installment-preview-row.inst-row-avulsa { grid-template-columns: auto 84px auto minmax(0, 1fr); }
+}
