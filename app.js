@@ -390,7 +390,7 @@
         const photo = prod?.photo || '';
         const when = new Date(sale.createdAt);
         const whenLabel = toLocalISODate(when) === todayStr ? 'hoje ' + when.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : formatISODateBR(toLocalISODate(when));
-        return `<div class="row-card">${photo ? `<img class="recent-sale-photo" src="${escapeHtml(photo)}" alt="">` : ''}<div class="row-main"><strong>${escapeHtml(saleDisplayName(sale))}</strong><span class="row-meta">${whenLabel} • ${escapeHtml(sale.payment || '')}${sale.clientName ? ' • ' + escapeHtml(sale.clientName) : ''}</span></div><strong class="cash-pos">${formatMoney(sale.total)}</strong></div>`;
+        return `<div class="row-card">${photo ? `<img class="recent-sale-photo" src="${escapeHtml(photo)}" alt="">` : ''}<div class="row-main"><strong>${escapeHtml(saleDisplayName(sale))}</strong><span class="row-meta">${whenLabel} • ${escapeHtml(salePaymentLabel(sale))}${sale.clientName ? ' • ' + escapeHtml(sale.clientName) : ''}</span></div><strong class="cash-pos">${formatMoney(sale.total)}</strong></div>`;
       }).join('') + '</div>' : '<div class="empty-state">Nenhuma venda ainda.</div>';
     } catch (e) { /* hero é enfeite: nunca quebra o Início */ }
 
@@ -904,7 +904,7 @@
       if (activeSalesTab === 'pending' && fin.isSettled) return false;
       if (activeSalesTab === 'paid' && !fin.isSettled) return false;
       if (!term) return true;
-      const hay = normalizeSearch(`${s.clientName || ''} ${s.productName || ''} ${s.variantLabel || ''} ${s.payment || ''}`);
+      const hay = normalizeSearch(`${s.clientName || ''} ${s.productName || ''} ${s.variantLabel || ''} ${salePaymentLabel(s)}`);
       return hay.includes(term);
     });
 
@@ -947,11 +947,11 @@
         ${
           open
             ? `<div class="sale-compact-detail">
-                <div class="row-meta">${formatDateShort(s.createdAt)} • ${escapeHtml(s.payment)}${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)}` : ''}</div>
+                <div class="row-meta">${formatDateShort(s.createdAt)} • ${escapeHtml(salePaymentLabel(s))}${s.clientName ? ` • Cliente: ${escapeHtml(s.clientName)}` : ''}</div>
                 ${saleExtrasLabel(s) ? `<div class="row-meta">${escapeHtml(saleExtrasLabel(s))}</div>` : ''}
                 ${saleInstallmentsHtml(s, fin, todayStr, 'historico', false)}
                 <div class="row-actions" style="margin-top:10px;flex-wrap:wrap;gap:8px;">
-                  ${fin.isInstallment ? '' : `<label class="row-meta" style="display:flex;align-items:center;gap:6px;">Forma de pagamento
+                  ${fin.isInstallment || isSplitSale(s) ? '' : `<label class="row-meta" style="display:flex;align-items:center;gap:6px;">Forma de pagamento
                     <select class="select" data-sale-payment-select="${s.id}" style="width:auto;padding:6px 8px;">
                       ${['Pix','Cartão de Crédito','Cartão de Débito','Dinheiro','Link de Pagamento'].map((m)=>`<option value="${m}" ${s.payment===m?'selected':''}>${m}</option>`).join('')}
                     </select></label>
@@ -977,6 +977,26 @@
     onibus: 'Ônibus ou alternativo',
   };
   const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+  // ----- Pagamento dividido/misto (venda paga na hora) -----
+  // Guardado em sale.splitPayments = [{method, amount}, ...] e, na nuvem,
+  // dentro do JSON extras que já existe (sem coluna nova). Venda antiga ou
+  // de 1 forma só não tem splitPayments e continua como sempre foi.
+  const PAYMENT_METHODS = ['Dinheiro', 'Pix', 'Cartão de Crédito', 'Cartão de Débito', 'Link de Pagamento'];
+  function splitPaymentsOf(sale) {
+    const list = Array.isArray(sale?.splitPayments) ? sale.splitPayments : [];
+    return list
+      .map((p) => ({ method: PAYMENT_METHODS.includes(p?.method) ? p.method : '', amount: round2(p?.amount) }))
+      .filter((p) => p.method && p.amount > 0);
+  }
+  function isSplitSale(sale) {
+    return splitPaymentsOf(sale).length > 1 && !(Array.isArray(sale?.installments) && sale.installments.length);
+  }
+  function salePaymentLabel(sale) {
+    if (isSplitSale(sale))
+      return 'Misto: ' + splitPaymentsOf(sale).map((p) => `${p.method} ${formatMoney(p.amount)}`).join(' + ');
+    return sale?.payment || '';
+  }
 
   function saleExtras(sale) {
     const s = sale || {};
@@ -1111,7 +1131,18 @@
     const who = sale.clientName ? ` • ${sale.clientName}` : '';
     const components = saleComponents(sale);
     const payments = [];
-    if (list.length === 0) {
+    if (list.length === 0 && isSplitSale(sale)) {
+      // Misto: cada parte entra separada no caixa, com a sua forma.
+      splitPaymentsOf(sale).forEach((part) =>
+        payments.push({
+          amount: part.amount,
+          date: saleDate,
+          method: cashMethodGroup(part.method),
+          methodLabel: part.method,
+          prefix: 'Venda (misto)',
+        })
+      );
+    } else if (list.length === 0) {
       payments.push({
         amount: Number(sale.total || 0),
         date: saleDate,
@@ -1913,6 +1944,66 @@
     updateSaleTotalPreview();
   }
 
+  function isSplitPaymentSelected() {
+    return Boolean($('sale-split')?.checked) && !isInstallmentPaymentSelected();
+  }
+
+  function splitRowHtml(method, amount) {
+    return `<div class="split-pay-row" data-split-row>
+      <select class="select split-method" aria-label="Forma do pagamento">
+        ${PAYMENT_METHODS.map((m) => `<option value="${m}" ${m === method ? 'selected' : ''}>${m}</option>`).join('')}
+      </select>
+      <input type="number" class="input split-amount" step="0.01" min="0" inputmode="decimal" placeholder="Valor (R$)" value="${amount > 0 ? amount.toFixed(2) : ''}" aria-label="Valor nesta forma (R$)" />
+      <button type="button" class="btn btn-soft btn-sm split-remove" data-split-remove title="Remover esta forma" aria-label="Remover esta forma">✕</button>
+    </div>`;
+  }
+
+  function readSplitFromForm() {
+    return [...document.querySelectorAll('[data-split-row]')].map((row) => ({
+      method: row.querySelector('.split-method')?.value || '',
+      amount: round2(parseFloat(row.querySelector('.split-amount')?.value || '0') || 0),
+    }));
+  }
+
+  function updateSplitSummary() {
+    const box = $('sale-split-box');
+    if (!box) return;
+    const show = isSplitPaymentSelected();
+    box.style.display = show ? 'flex' : 'none';
+    $('sale-payment').disabled = show;
+    if (!show) return;
+    const total = saleFormTotals().total;
+    const parts = readSplitFromForm();
+    const sum = round2(parts.reduce((s, p) => s + p.amount, 0));
+    const diff = round2(total - sum);
+    const el = $('sale-split-summary');
+    if (Math.abs(diff) < 0.005 && parts.length >= 2 && parts.every((p) => p.amount > 0)) {
+      el.textContent = `✅ Fecha certinho: ${parts.map((p) => `${p.method} ${formatMoney(p.amount)}`).join(' + ')} = ${formatMoney(total)}`;
+      el.style.color = 'var(--ok, #1a7f37)';
+    } else if (diff > 0) {
+      el.textContent = `Total da venda ${formatMoney(total)} • já lançado ${formatMoney(sum)} • falta ${formatMoney(diff)}`;
+      el.style.color = '';
+    } else {
+      el.textContent = `Total da venda ${formatMoney(total)} • já lançado ${formatMoney(sum)} • sobra ${formatMoney(-diff)} — confira os valores`;
+      el.style.color = 'var(--err, #b42318)';
+    }
+  }
+
+  function resetSplitForm() {
+    $('sale-split').checked = false;
+    $('sale-split-rows').innerHTML = '';
+    updateSplitSummary();
+  }
+
+  function toggleSplitBox() {
+    if (isSplitPaymentSelected() && document.querySelectorAll('[data-split-row]').length === 0) {
+      const first = PAYMENT_METHODS.includes($('sale-payment').value) ? $('sale-payment').value : 'Dinheiro';
+      const second = first === 'Pix' ? 'Dinheiro' : 'Pix';
+      $('sale-split-rows').innerHTML = splitRowHtml(first, 0) + splitRowHtml(second, 0);
+    }
+    updateSplitSummary();
+  }
+
   function toggleInstallmentBox() {
     const show = isInstallmentPaymentSelected();
     $('sale-installment-box').style.display = show ? 'flex' : 'none';
@@ -1924,6 +2015,7 @@
     } else {
       updateSaleTotalPreview();
     }
+    updateSplitSummary();
   }
 
   function updateSaleTotalPreview() {
@@ -1941,6 +2033,7 @@
     }
     $('sale-total-preview').textContent = text;
     updateShippingNote();
+    updateSplitSummary();
   }
 
   function openSaleModal(preselectedProductId = null) {
@@ -1960,6 +2053,7 @@
 
     $('sale-qty').value = 1;
     $('sale-payment').value = 'Pix';
+    resetSplitForm();
     $('sale-down-payment').value = '0';
     $('sale-down-method').value = 'Pix';
     $('sale-installment-count').value = '2';
@@ -2025,6 +2119,22 @@
     let downPaymentMethod = '';
     let installments = [];
     let saleNotes = '';
+    let splitPayments = [];
+    let paymentLabel = payment;
+
+    if (isSplitPaymentSelected()) {
+      splitPayments = readSplitFromForm();
+      const sum = round2(splitPayments.reduce((s, p) => s + p.amount, 0));
+      if (splitPayments.length < 2 || splitPayments.some((p) => !PAYMENT_METHODS.includes(p.method) || p.amount <= 0)) {
+        showToast('Pagamento dividido: lance pelo menos 2 formas, cada uma com valor maior que zero.');
+        return;
+      }
+      if (Math.abs(sum - total) > 0.005) {
+        showToast(`Pagamento dividido não fecha: as formas somam ${formatMoney(sum)} e o total da venda é ${formatMoney(total)}. Confira os valores.`);
+        return;
+      }
+      paymentLabel = 'Misto: ' + splitPayments.map((p) => p.method).join(' + ');
+    }
 
     if (payment === 'Parcelado na Loja') {
       downPayment = round2(Math.max(0, parseFloat($('sale-down-payment').value || '0') || 0));
@@ -2090,7 +2200,8 @@
       total,
       clientId: client?.id || '',
       clientName: client?.name || '',
-      payment,
+      payment: paymentLabel,
+      ...(splitPayments.length > 1 ? { splitPayments } : {}),
       downPayment,
       downPaymentMethod,
       installments,
@@ -2323,6 +2434,24 @@
       else updateSaleTotalPreview();
     });
     $('sale-payment').addEventListener('change', toggleInstallmentBox);
+    $('sale-split').addEventListener('change', toggleSplitBox);
+    $('sale-split-rows').addEventListener('input', updateSplitSummary);
+    $('sale-split-rows').addEventListener('change', updateSplitSummary);
+    $('sale-split-rows').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-split-remove]');
+      if (!btn) return;
+      const rows = document.querySelectorAll('[data-split-row]');
+      if (rows.length <= 2) { showToast('Pagamento dividido precisa de pelo menos 2 formas. Para 1 forma só, desmarque “Dividir pagamento”.'); return; }
+      btn.closest('[data-split-row]').remove();
+      updateSplitSummary();
+    });
+    $('btn-split-add').addEventListener('click', () => {
+      const total = saleFormTotals().total;
+      const sum = round2(readSplitFromForm().reduce((s, p) => s + p.amount, 0));
+      const remaining = Math.max(0, round2(total - sum));
+      $('sale-split-rows').insertAdjacentHTML('beforeend', splitRowHtml('Pix', remaining));
+      updateSplitSummary();
+    });
     $('sale-avulsa').addEventListener('change', toggleAvulsaForm);
     [
       'sale-gift-wrap',

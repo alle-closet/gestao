@@ -507,6 +507,8 @@
       shippingAdvanced: Boolean(r.extras?.shippingAdvanced),
       // Venda avulsa (sem peça): detalhes no JSON extras, sem coluna nova.
       avulsa: r.extras?.avulsa && typeof r.extras.avulsa === 'object' ? r.extras.avulsa : undefined,
+      // Pagamento dividido/misto: lista dentro do JSON extras (sem coluna nova).
+      splitPayments: Array.isArray(r.extras?.splitPayments) ? r.extras.splitPayments : undefined,
       createdAt: r.created_at,
     };
   }
@@ -542,6 +544,7 @@
         shippingPayer: s.shippingPayer || 'cliente',
         shippingAdvanced: Boolean(s.shippingAdvanced),
         ...(s.avulsa ? { avulsa: s.avulsa } : {}),
+        ...(Array.isArray(s.splitPayments) && s.splitPayments.length > 1 ? { splitPayments: s.splitPayments } : {}),
       },
       created_at: s.createdAt || new Date().toISOString(),
     };

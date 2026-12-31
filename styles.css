@@ -1209,3 +1209,13 @@ html, body {
 @media (max-width: 640px) {
   .installment-preview-row.inst-row-avulsa { grid-template-columns: auto 84px auto minmax(0, 1fr); }
 }
+
+/* Pagamento dividido/misto: forma + valor + remover, bom no celular */
+.split-pay-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.split-pay-row .select,
+.split-pay-row .input { min-width: 0; width: 100%; }
